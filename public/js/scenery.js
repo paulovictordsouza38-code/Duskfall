@@ -5,7 +5,7 @@
 // nao dependem das luzes internas e o visual da sala nao muda.
 import * as THREE from 'three';
 import { makeBox, makeCircle, setTerrain } from './logic/collision.js';
-import { terrainHeight, buildTerrainGrid, makeTerrainSurface } from './logic/terrain.js';
+import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN } from './logic/terrain.js';
 import { buildRegiao } from './logic/regiao.js';
 import { buildCasas } from './logic/casas.js';
 
@@ -146,7 +146,6 @@ export function buildScenery(scene, lib, renderer) {
   };
 
   const unit = new THREE.BoxGeometry(1, 1, 1);
-  setTerrain(makeTerrainSurface(-84, 84, -312, -17, 3));                 // o relevo vale para jogador, bots, itens, granadas e tiros
   const regiao = buildRegiao();
 
   // ---------------------------------------------------------------- ceu
@@ -185,7 +184,10 @@ export function buildScenery(scene, lib, renderer) {
   const groundTex = concreteSet.map.clone();
   groundTex.repeat.set(1, 1);
   groundTex.needsUpdate = true;
-  {
+  const buildGround = () => {
+    // o ruido procedural so vale longe das construcoes (mascara pelos colisores); depois o relevo vale para jogador, bots, itens, granadas e tiros
+    setNoiseMask(buildNoiseMask(colliders));
+    setTerrain(makeTerrainSurface(-84, 84, -312, -17, 3));
     // chao com relevo: malha de 3 m em volta da area jogavel + planos simples (sem relevo) mais longe
     const g = buildTerrainGrid(-84, 84, -312, -17, 3);
     const geo = new THREE.BufferGeometry();
@@ -211,7 +213,50 @@ export function buildScenery(scene, lib, renderer) {
       root.add(m);
     };
     farPlane(-420, -84, -420, -17); farPlane(84, 420, -420, -17); farPlane(-84, 84, -420, -312);
-  }
+    buildMountains();
+  };
+
+  // montanhas ao fundo: anel de malha (so visual, sem colisao) em volta do mapa, com cor que vai ficando azulada/embacada com a distancia
+  const buildMountains = () => {
+    const NA = 160, NR = 26, { cx, cz, r0, r1 } = MOUNTAIN;
+    const pos = new Float32Array((NA + 1) * (NR + 1) * 3), col = new Float32Array((NA + 1) * (NR + 1) * 3), H = new Float32Array((NA + 1) * (NR + 1));
+    for (let a = 0; a <= NA; a++) for (let r = 0; r <= NR; r++) {
+      const ang = (a % NA) / NA * Math.PI * 2, rad = r0 - 8 + (r1 - r0 + 8) * r / NR;
+      const x = cx + Math.cos(ang) * rad, z = cz + Math.sin(ang) * rad;
+      H[a * (NR + 1) + r] = mountainHeight(x, z);
+      const k = (a * (NR + 1) + r) * 3; pos[k] = x; pos[k + 1] = H[a * (NR + 1) + r] - 0.02; pos[k + 2] = z;
+    }
+    const L = [-0.35, 0.72, -0.6], ln = Math.hypot(...L);
+    for (let a = 0; a <= NA; a++) for (let r = 0; r <= NR; r++) {
+      const k = a * (NR + 1) + r, h = H[k];
+      const hA = H[Math.min(NA, a + 1) * (NR + 1) + r] - H[Math.max(0, a - 1) * (NR + 1) + r], hR = H[a * (NR + 1) + Math.min(NR, r + 1)] - H[a * (NR + 1) + Math.max(0, r - 1)];
+      const ang = (a % NA) / NA * Math.PI * 2, dx = -Math.sin(ang), dz = Math.cos(ang), rx = Math.cos(ang), rz = Math.sin(ang);
+      const step = (r1 - r0) / NR * 2, arc = (r0 + (r1 - r0) * r / NR) * Math.PI * 2 / NA * 2;
+      const sx = (hA / arc) * dx + (hR / step) * rx, sz = (hA / arc) * dz + (hR / step) * rz;
+      const nl = Math.hypot(sx, 1, sz), lam = Math.max(0, (-sx * L[0] + 1 * L[1] - sz * L[2]) / (nl * ln));
+      const shade = 0.55 + 0.75 * lam;
+      const alt = Math.min(1, h / 110), rock = Math.min(1, Math.max(0, (Math.hypot(sx, sz) - 0.35) * 1.6));
+      // verde-oliva embaixo -> rocha cinza-marrom em cima; neve fraca nos picos mais altos
+      let R = 0.36 + 0.22 * alt + 0.12 * rock, G = 0.42 + 0.10 * alt, B = 0.30 + 0.20 * alt + 0.06 * rock;
+      const snow = Math.max(0, (h - 105) / 25); R += (0.93 - R) * snow; G += (0.95 - G) * snow; B += (0.98 - B) * snow;
+      R *= shade; G *= shade; B *= shade;
+      const rad = r0 + (r1 - r0) * r / NR, haze = Math.min(0.78, 0.18 + (rad - r0) / (r1 - r0) * 0.6);   // nevoa de distancia
+      col[k * 3] = R + (0.66 - R) * haze; col[k * 3 + 1] = G + (0.76 - G) * haze; col[k * 3 + 2] = B + (0.84 - B) * haze;
+    }
+    const idx = new Uint32Array(NA * NR * 6); let q = 0;
+    for (let a = 0; a < NA; a++) for (let r = 0; r < NR; r++) {
+      const p0 = a * (NR + 1) + r, p1 = p0 + 1, p2 = (a + 1) * (NR + 1) + r, p3 = p2 + 1;
+      idx[q++] = p0; idx[q++] = p1; idx[q++] = p2; idx[q++] = p1; idx[q++] = p3; idx[q++] = p2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    const mm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
+    mm.name = 'montanhas'; mm.frustumCulled = false; mm.userData.noMerge = true; mm.userData.noAuto = true;
+    root.add(mm);
+  };
 
   // limites: so se pode ir para fora pelas janelas do fundo; blocos invisiveis fecham as laterais e o perimetro
   colliders.push(makeBox(-70, -17, -8, 45));            // fora da lateral esquerda da sala
@@ -989,6 +1034,8 @@ export function buildScenery(scene, lib, renderer) {
       e.col.maxY = e.y;
     }
   }
+
+  buildGround();   // por ultimo: a mascara do ruido precisa de todos os colisores prontos
 
   return { root, update, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

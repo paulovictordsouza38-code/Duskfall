@@ -35,6 +35,60 @@ export const TRENCHES = [
 // ravina grande (atravessa todo o mapa): pontes ligam os dois lados
 export const RAVINE = { z0: -121, z1: -141, depth: 6 };
 
+// ---------------------------------------------------------------- ruido procedural (determinista: igual em todos os aparelhos)
+function hash2(ix, iz) {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;           // 0..1
+}
+function vnoise(x, z) {                                     // ruido de valor suave, -1..1
+  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz), b = hash2(ix + 1, iz), c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
+  return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1;
+}
+function fbm(x, z, oct) {
+  let s = 0, a = 0.5, f = 1, n = 0;
+  for (let i = 0; i < oct; i++) { s += a * vnoise(x * f + i * 17.3, z * f - i * 9.1); n += a; a *= 0.5; f *= 2; }
+  return s / n;
+}
+export const NOISE = { amp: 2.6, amp2: 0.55 };
+/** morros (positivo) e vales (negativo) suaves: ondulacao grande (~55 m) + detalhe pequeno (~14 m) */
+function noiseHeight(x, z) {
+  return NOISE.amp * fbm(x * 0.018 + 31.7, z * 0.018 - 12.4, 3) + NOISE.amp2 * fbm(x * 0.07 - 5.2, z * 0.07 + 40.1, 2);
+}
+/** O ruido so vale longe de tudo que foi construido: a mascara (distancia aos colisores) e informada pelo cenario. */
+let OCC = null;
+export function setNoiseMask(fn) { OCC = fn; }
+/** distancia (m) a cada caixa/circulo do cenario -> funcao (x,z) -> peso 0..1 (0 perto das construcoes, 1 em campo aberto) */
+export function buildNoiseMask(colliders, x0 = -86, x1 = 86, z0 = -312, z1 = -17, cell = 1.5, near = 3.5, ramp = 9) {
+  const nx = Math.ceil((x1 - x0) / cell) + 1, nz = Math.ceil((z1 - z0) / cell) + 1;
+  const D = new Float32Array(nx * nz).fill(1e4);
+  for (const c of colliders) {
+    if ((c.maxX - c.minX) > 60 || (c.maxZ - c.minZ) > 60) continue;        // muros do perimetro nao contam
+    const i0 = Math.max(0, Math.floor((c.minX - x0) / cell)), i1 = Math.min(nx - 1, Math.ceil((c.maxX - x0) / cell));
+    const j0 = Math.max(0, Math.floor((c.minZ - z0) / cell)), j1 = Math.min(nz - 1, Math.ceil((c.maxZ - z0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) D[j * nx + i] = 0;
+  }
+  const S2 = Math.SQRT2;                                                    // distancia aproximada em duas passadas
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i; let d = D[k];
+    if (i > 0) d = Math.min(d, D[k - 1] + 1);
+    if (j > 0) { d = Math.min(d, D[k - nx] + 1); if (i > 0) d = Math.min(d, D[k - nx - 1] + S2); if (i < nx - 1) d = Math.min(d, D[k - nx + 1] + S2); }
+    D[k] = d;
+  }
+  for (let j = nz - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) {
+    const k = j * nx + i; let d = D[k];
+    if (i < nx - 1) d = Math.min(d, D[k + 1] + 1);
+    if (j < nz - 1) { d = Math.min(d, D[k + nx] + 1); if (i < nx - 1) d = Math.min(d, D[k + nx + 1] + S2); if (i > 0) d = Math.min(d, D[k + nx - 1] + S2); }
+    D[k] = d;
+  }
+  return (x, z) => {
+    const i = Math.min(nx - 1, Math.max(0, Math.round((x - x0) / cell))), j = Math.min(nz - 1, Math.max(0, Math.round((z - z0) / cell)));
+    return smooth((D[j * nx + i] * cell - near) / ramp);
+  };
+}
+
 function flatMask(x, z) {
   let m = 1;
   for (const f of FLAT_ZONES) {
@@ -56,6 +110,10 @@ export function terrainHeight(x, z) {
   }
   for (const [x0, z0, x1, z1, r, hh] of RIDGES) h += hh * bell(segDist(x, z, x0, z0, x1, z1), r);
   for (const [x0, z0, x1, z1, r, d] of TRENCHES) if (r > 0) h -= d * bell(segDist(x, z, x0, z0, x1, z1), r);
+  if (OCC) {                                                  // ruido procedural so em campo aberto e some suavemente nas bordas do mapa
+    const e = Math.min(x + 86, 86 - x, z + 312, -17 - z);
+    h += noiseHeight(x, z) * OCC(x, z) * smooth(e / 16);
+  }
   h *= flatMask(x, z);
   // ravina: sem mascara (as ruas terminam exatamente nas bordas e as pontes passam por cima)
   const rz = (z - RAVINE.z0) / (RAVINE.z1 - RAVINE.z0);
@@ -120,4 +178,19 @@ export function makeTerrainSurface(x0, x1, z0, z1, cell) {
     const a = H[j * (nx + 1) + i], b = H[j * (nx + 1) + i + 1], c = H[(j + 1) * (nx + 1) + i], d = H[(j + 1) * (nx + 1) + i + 1];
     return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
   };
+}
+
+
+// ---------------------------------------------------------------- montanhas ao fundo (so visual, fora da area jogavel)
+export const MOUNTAIN = { cx: 0, cz: -165, r0: 195, r1: 410 };
+/** altura da cordilheira em (x, z): cristas "ridged" com envelope: baixa perto do mapa, alta no meio do anel, desce na borda do chao */
+export function mountainHeight(x, z) {
+  const r = Math.hypot(x - MOUNTAIN.cx, z - MOUNTAIN.cz);
+  const env = smooth((r - MOUNTAIN.r0) / 90) * (1 - smooth((r - 360) / 50));
+  if (env <= 0) return 0;
+  const big = 1 - Math.abs(fbm(x * 0.0065 + 3.3, z * 0.0065 - 8.1, 4));       // cristas
+  const ang = Math.atan2(z - MOUNTAIN.cz, x - MOUNTAIN.cx);
+  const gap = 0.55 + 0.45 * Math.sin(ang * 3 + 1.7) * Math.sin(ang * 5 - 0.6);   // algumas partes mais baixas (vales entre as serras)
+  const base = Math.pow(big, 1.6) * 150 * (0.5 + 0.5 * gap) + 16 * fbm(x * 0.03, z * 0.03, 3);
+  return Math.max(0, base) * env;
 }

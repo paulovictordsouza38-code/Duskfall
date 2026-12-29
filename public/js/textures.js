@@ -135,12 +135,22 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
     return memo.get(key);
   }
 
-  function build(sizePx, heightFn, colorFn, roughFn, normalStrength) {
+  // mapa de altura em tons de cinza (para bump mapping), normalizado 0..1
+  function heightCanvas(h, sizePx) {
+    let lo = 1e9, hi = -1e9;
+    for (let i = 0; i < h.length; i++) { if (h[i] < lo) lo = h[i]; if (h[i] > hi) hi = h[i]; }
+    const k = 1 / Math.max(1e-6, hi - lo);
+    return fillCanvas(sizePx, (x, y, i, o) => { o[0] = o[1] = o[2] = (h[i] - lo) * k; });
+  }
+
+  function build(sizePx, heightFn, colorFn, roughFn, normalStrength, withBump = false) {
     const h = heightFn(sizePx);
     const map = fillCanvas(sizePx, (x, y, i, o) => colorFn(x, y, i, h, o));
     const rough = fillCanvas(sizePx, (x, y, i, o) => { const v = roughFn(x, y, i, h); o[0] = o[1] = o[2] = v; });
     const normal = normalFromHeight(h, sizePx, normalStrength);
-    return { map: tex(map, true), roughnessMap: tex(rough), normalMap: tex(normal), _mapCanvas: map };
+    const set = { map: tex(map, true), roughnessMap: tex(rough), normalMap: tex(normal), _mapCanvas: map };
+    if (withBump) set.bumpMap = tex(heightCanvas(h, sizePx));
+    return set;
   }
 
   // ---------------- concreto (piso e paredes) ----------------
@@ -164,6 +174,7 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
         },
         (x, y, i) => 0.80 + (grain[i] - 0.5) * 0.28 + Math.max(0, stain[i] - 0.6) * 0.15,
         2.6,
+        true,
       );
       // fissuras e marcas de uso desenhadas por cima da cor
       const ctx = set._mapCanvas.getContext('2d');
@@ -585,7 +596,7 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
         () => { const h = new Float32Array(n * n); for (let i = 0; i < h.length; i++) h[i] = edge[i] * (0.55 + cellH[i] * 0.2 + big[i] * 0.15 + fine[i] * 0.1); return h; },
         (x, y, i, h, o) => { const v = 0.40 + (cellH[i] - 0.5) * 0.14 + (big[i] - 0.5) * 0.2 + (fine[i] - 0.5) * 0.12 - (1 - edge[i]) * 0.16; const w = tint[i] - 0.5; o[0] = v * (1.0 + w * 0.12); o[1] = v * 0.97; o[2] = v * (0.93 - w * 0.1); },
         (x, y, i) => 0.88 + (fine[i] - 0.5) * 0.2 - edge[i] * 0.04,
-        3.4);
+        3.4, true);
     });
   }
 

@@ -141,12 +141,13 @@ export function buildScenery(scene, lib, renderer) {
   };
 
   // material de exterior: cor base + "brilho proprio" do mesmo mapa, sem nevoa
-  const mat = (color, map, hz = 0, emissive = 0.34, rough = 0.95, metal = 0, normalMap = null, nScale = 1) => {
+  const mat = (color, map, hz = 0, emissive = 0.34, rough = 0.95, metal = 0, normalMap = null, nScale = 1, bumpMap = null, bumpScale = 1) => {
     const c = new THREE.Color(color).lerp(haze, hz);
     const m = new THREE.MeshStandardMaterial({
       color: c, map: map || null, roughness: rough, metalness: metal, fog: false, normalMap: normalMap || null,
     });
     if (normalMap) m.normalScale.set(nScale, nScale);
+    if (bumpMap) { m.bumpMap = bumpMap; m.bumpScale = bumpScale; }
     if (map) { m.emissive = new THREE.Color(0xffffff); m.emissiveMap = map; m.emissiveIntensity = emissive * (1 - hz * 0.4); }
     else { m.emissive = c.clone(); m.emissiveIntensity = emissive; }
     return m;
@@ -191,6 +192,16 @@ export function buildScenery(scene, lib, renderer) {
   const groundTex = concreteSet.map.clone();
   groundTex.repeat.set(1, 1);
   groundTex.needsUpdate = true;
+  const groundBump = concreteSet.bumpMap.clone();     // chao: bump mapping (sem normal map)
+  groundBump.repeat.set(1, 1);
+  groundBump.needsUpdate = true;
+  // o chao era "Basic" (sem luz) e bump so aparece com luz: material padrao com a cor propria (mapa x cor dos vertices) mantida como emissao,
+  // entao o visual base nao muda e o bump so modula a luz do sol/cena por cima
+  const groundMat = (extra) => {
+    const m = new THREE.MeshStandardMaterial({ map: groundTex, color: 0xb0a090, roughness: 1, metalness: 0, fog: false, bumpMap: groundBump, bumpScale: 16, ...extra });
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance = diffuseColor.rgb * 0.72; diffuseColor.rgb *= 0.25;'); };
+    return m;
+  };
   const buildGround = () => {
     // o ruido procedural so vale longe das construcoes (mascara pelos colisores); depois o relevo vale para jogador, bots, itens, granadas e tiros
     setNoiseMask(buildNoiseMask(colliders));
@@ -203,12 +214,12 @@ export function buildScenery(scene, lib, renderer) {
     geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3));
     geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
     geo.computeBoundingSphere();
-    const tm = new THREE.MeshBasicMaterial({ map: groundTex, vertexColors: true, color: 0xb0a090, fog: false });
+    const tm = groundMat({ vertexColors: true });
     const terrain = new THREE.Mesh(geo, tm);
     terrain.name = 'relevo';
     terrain.userData.noMerge = true; terrain.userData.noAuto = true;
     root.add(terrain);
-    const farMat = new THREE.MeshBasicMaterial({ map: groundTex, color: 0xb0a090, fog: false });
+    const farMat = groundMat({});
     const farPlane = (x0, x1, z0, z1) => {
       const pg = new THREE.PlaneGeometry(x1 - x0, z1 - z0, 1, 1);
       const uv = pg.attributes.uv;
@@ -282,7 +293,7 @@ export function buildScenery(scene, lib, renderer) {
   const mCraneB = mat(0x8a3a2a, metalSet.map, 0.3, 0.32, 0.8, 0.45); // vermelho oxidado
   const mCraneC = mat(0x5c6672, metalSet.map, 0.4, 0.32, 0.8, 0.45); // cinza azulado
   const mDark = mat(0x2a2624, null, 0.2, 0.35);
-  const mStone = mat(0xffffff, stoneSet.map, 0.12, 0.34, 0.92, 0, stoneSet.normalMap, 1.2);
+  const mStone = mat(0xffffff, stoneSet.map, 0.12, 0.34, 0.92, 0, null, 1, stoneSet.bumpMap, 4);   // pedra: bump mapping (sem normal map)
   const mWood = mat(0xffffff, woodSet.map, 0.14, 0.36, 0.85, 0, woodSet.normalMap, 0.9);
   const tileT = tiled(tileSet, 9);
   const mTile = mat(0xffffff, tileT.map, 0.2, 0.3, 0.8, 0, tileT.normalMap, 1.3);

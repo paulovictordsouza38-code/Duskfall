@@ -141,13 +141,14 @@ export function buildScenery(scene, lib, renderer) {
   };
 
   // material de exterior: cor base + "brilho proprio" do mesmo mapa, sem nevoa
-  const mat = (color, map, hz = 0, emissive = 0.34, rough = 0.95, metal = 0, normalMap = null, nScale = 1, bumpMap = null, bumpScale = 1) => {
+  const mat = (color, map, hz = 0, emissive = 0.34, rough = 0.95, metal = 0, normalMap = null, nScale = 1, bumpMap = null, bumpScale = 1, roughMap = null) => {
     const c = new THREE.Color(color).lerp(haze, hz);
     const m = new THREE.MeshStandardMaterial({
       color: c, map: map || null, roughness: rough, metalness: metal, fog: false, normalMap: normalMap || null,
     });
     if (normalMap) m.normalScale.set(nScale, nScale);
     if (bumpMap) { m.bumpMap = bumpMap; m.bumpScale = bumpScale; }
+    if (roughMap) m.roughnessMap = roughMap;
     if (map) { m.emissive = new THREE.Color(0xffffff); m.emissiveMap = map; m.emissiveIntensity = emissive * (1 - hz * 0.4); }
     else { m.emissive = c.clone(); m.emissiveIntensity = emissive; }
     return m;
@@ -197,8 +198,9 @@ export function buildScenery(scene, lib, renderer) {
   groundBump.needsUpdate = true;
   // o chao era "Basic" (sem luz) e bump so aparece com luz: material padrao com a cor propria (mapa x cor dos vertices) mantida como emissao,
   // entao o visual base nao muda e o bump so modula a luz do sol/cena por cima
+  const groundRough = lib.groundRough().clone(); groundRough.repeat.set(1, 1); groundRough.needsUpdate = true;
   const groundMat = (extra) => {
-    const m = new THREE.MeshStandardMaterial({ map: groundTex, color: 0xb0a090, roughness: 1, metalness: 0, fog: false, bumpMap: groundBump, bumpScale: 16, ...extra });
+    const m = new THREE.MeshStandardMaterial({ map: groundTex, color: 0xb0a090, roughness: 1, metalness: 0, fog: false, bumpMap: groundBump, bumpScale: 16, roughnessMap: groundRough, ...extra });   // terra/grama: rugosidade alta, nunca brilha
     m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance = diffuseColor.rgb * 0.72; diffuseColor.rgb *= 0.25;'); };
     return m;
   };
@@ -296,6 +298,10 @@ export function buildScenery(scene, lib, renderer) {
   const mStone = mat(0xffffff, stoneSet.map, 0.12, 0.34, 0.92, 0, null, 1, stoneSet.bumpMap, 4);   // pedra: bump mapping (sem normal map)
   const mWood = mat(0xffffff, woodSet.map, 0.14, 0.36, 0.85, 0, woodSet.normalMap, 0.9);
   const tileT = tiled(tileSet, 9);
+  const wetSet = lib.asphaltWet(), wetT = tiled(wetSet, 8);
+  const wetBump = wetSet.bumpMap.clone(); wetBump.repeat.set(8, 8); wetBump.needsUpdate = true;
+  // asfalto molhado: rugosidade baixa (brilha com o sol), poças quase espelhadas; sem brilho proprio forte para o reflexo aparecer
+  const mAsphalt = mat(0xffffff, wetT.map, 0.08, 0.22, 1, 0, null, 1, wetBump, 2, wetT.roughnessMap);
   const mTile = mat(0xffffff, tileT.map, 0.2, 0.3, 0.8, 0, tileT.normalMap, 1.3);
   const mDeck = mat(0x59534c, metalSet.map, 0.2, 0.34, 0.8, 0.4);
 
@@ -1005,7 +1011,7 @@ export function buildScenery(scene, lib, renderer) {
   // ---------------------------------------------------------------- F) regiao nova: ruas, pontes, pista, hangar e galpoes
   {
     const matOf = {
-      asphalt: mat(0x3b3c3f, null, 0.1, 0.32), mark: mat(0xe6dfc2, null, 0, 0.55), metal: mat(0x7a858f, metalSet.map, 0.15, 0.34, 0.8, 0.4),
+      asphalt: mAsphalt, mark: mat(0xe6dfc2, null, 0, 0.55), metal: mat(0x7a858f, metalSet.map, 0.15, 0.34, 0.8, 0.4),
       roof: mTile, rail: mRust, junk: mRust, wall: mConcrete,
     };
     const bags = {};

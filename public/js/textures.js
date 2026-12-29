@@ -649,8 +649,31 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
     });
   }
 
+  // ---------------- asfalto molhado: poças espelhadas, pista umida brilhante, remendos secos (mapa de rugosidade) ----------------
+  function asphaltWet() {
+    return once('asphaltWet', () => {
+      const n = size;
+      const puddle = fbm(n, 51, 3, 4, 0.55), wet = fbm(n, 52, 6, 3, 0.5), grain = fbm(n, 53, 96, 2, 0.5), patch = fbm(n, 54, 4, 3, 0.6);
+      const pud = (i) => { const v = (puddle[i] - 0.52) * 9; return v < 0 ? 0 : v > 1 ? 1 : v * v * (3 - 2 * v); };   // 0 = seco, 1 = dentro da poca
+      return build(n,
+        () => { const h = new Float32Array(n * n); for (let i = 0; i < h.length; i++) h[i] = grain[i] * (1 - pud(i) * 0.9) * 0.8 + patch[i] * 0.2; return h; },
+        (x, y, i, h, o) => { const p = pud(i); const v = (0.20 + (grain[i] - 0.5) * 0.12 + (patch[i] - 0.5) * 0.06) * (1 - p * 0.4); o[0] = v; o[1] = v * 1.01; o[2] = v * 1.06; },
+        (x, y, i) => { const p = pud(i); const base = 0.30 + (wet[i] - 0.5) * 0.30 + (grain[i] - 0.5) * 0.12 + Math.max(0, patch[i] - 0.58) * 0.9; return Math.min(1, Math.max(0.05, base * (1 - p) + 0.07 * p)); },
+        1.5, true);
+    });
+  }
+
+  // ---------------- terra/grama: rugosidade alta e quase uniforme, sem brilho ----------------
+  function groundRough() {
+    return once('groundRough', () => {
+      const n = Math.max(128, size >> 1), a = fbm(n, 61, 8, 3, 0.5);
+      return tex(fillCanvas(n, (x, y, i, o) => { o[0] = o[1] = o[2] = 0.93 + (a[i] - 0.5) * 0.12; }));
+    });
+  }
+
   return {
     concrete, metalPanel, fabric, molle, rubber, crate, stripes, backstop,
+    asphaltWet, groundRough,
     stone, wood, roofTile, silhouettePaper, steelPlate, textTexture, bulletHole, flashTexture,
   };
 }

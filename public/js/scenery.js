@@ -133,13 +133,20 @@ export function buildScenery(scene, lib, renderer) {
   const concreteSet = lib.concrete();
   const metalSet = lib.metalPanel();
   const brick = brickTexture();
+  // conjuntos novos com mapa de normais gerado em codigo (pedra, madeira, telha); 'tiled' repete o conjunto numa copia das texturas
+  const stoneSet = lib.stone(), woodSet = lib.wood(), tileSet = lib.roofTile();
+  const tiled = (set, rx, ry = rx) => {
+    const cl = (t) => { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; return c; };
+    return { map: cl(set.map), roughnessMap: cl(set.roughnessMap), normalMap: cl(set.normalMap) };
+  };
 
   // material de exterior: cor base + "brilho proprio" do mesmo mapa, sem nevoa
-  const mat = (color, map, hz = 0, emissive = 0.34, rough = 0.95, metal = 0) => {
+  const mat = (color, map, hz = 0, emissive = 0.34, rough = 0.95, metal = 0, normalMap = null, nScale = 1) => {
     const c = new THREE.Color(color).lerp(haze, hz);
     const m = new THREE.MeshStandardMaterial({
-      color: c, map: map || null, roughness: rough, metalness: metal, fog: false,
+      color: c, map: map || null, roughness: rough, metalness: metal, fog: false, normalMap: normalMap || null,
     });
+    if (normalMap) m.normalScale.set(nScale, nScale);
     if (map) { m.emissive = new THREE.Color(0xffffff); m.emissiveMap = map; m.emissiveIntensity = emissive * (1 - hz * 0.4); }
     else { m.emissive = c.clone(); m.emissiveIntensity = emissive; }
     return m;
@@ -275,6 +282,10 @@ export function buildScenery(scene, lib, renderer) {
   const mCraneB = mat(0x8a3a2a, metalSet.map, 0.3, 0.32, 0.8, 0.45); // vermelho oxidado
   const mCraneC = mat(0x5c6672, metalSet.map, 0.4, 0.32, 0.8, 0.45); // cinza azulado
   const mDark = mat(0x2a2624, null, 0.2, 0.35);
+  const mStone = mat(0xffffff, stoneSet.map, 0.12, 0.34, 0.92, 0, stoneSet.normalMap, 1.2);
+  const mWood = mat(0xffffff, woodSet.map, 0.14, 0.36, 0.85, 0, woodSet.normalMap, 0.9);
+  const tileT = tiled(tileSet, 9);
+  const mTile = mat(0xffffff, tileT.map, 0.2, 0.3, 0.8, 0, tileT.normalMap, 1.3);
   const mDeck = mat(0x59534c, metalSet.map, 0.2, 0.34, 0.8, 0.4);
 
   // ---------------------------------------------------------------- plataformas, corrimaos e elevadores de obra
@@ -516,7 +527,7 @@ export function buildScenery(scene, lib, renderer) {
     const r = rng(77);
     const geo = new THREE.IcosahedronGeometry(1, 0);
     const count = 90;
-    const im = new THREE.InstancedMesh(geo, mConcrete, count);
+    const im = new THREE.InstancedMesh(geo, mStone, count);
     for (let i = 0; i < count; i++) {
       const x = (r() - 0.5) * 120;
       const z = -22 - r() * 70;
@@ -967,7 +978,7 @@ export function buildScenery(scene, lib, renderer) {
   const casas = buildCasas();
   const casaGroups = [];   // uma peca de desenho por casa e por material: a camera so desenha as casas que ve e que estao perto
   {
-    const matOf = { wall: mat(0x8f8a80, concreteSet.map, 0.14, 0.36), brick: mBrick, slab: mConcrete, step: mDeck, junk: mRust };
+    const matOf = { wall: mat(0x8f8a80, concreteSet.map, 0.14, 0.36), brick: mBrick, slab: mConcrete, step: mWood, junk: mRust };
     casas.houses.forEach((h, hi) => {
       const bags = {};
       for (const b of casas.boxes) { if (b.h !== hi) continue; (bags[b.mat] || (bags[b.mat] = new Bag())).box(b.cx, b.cy, b.cz, b.sx, b.sy, b.sz); }
@@ -984,7 +995,7 @@ export function buildScenery(scene, lib, renderer) {
   {
     const matOf = {
       asphalt: mat(0x3b3c3f, null, 0.1, 0.32), mark: mat(0xe6dfc2, null, 0, 0.55), metal: mat(0x7a858f, metalSet.map, 0.15, 0.34, 0.8, 0.4),
-      roof: mat(0x565c62, metalSet.map, 0.2, 0.3, 0.8, 0.4), rail: mRust, junk: mRust, wall: mConcrete,
+      roof: mTile, rail: mRust, junk: mRust, wall: mConcrete,
     };
     const bags = {};
     for (const b of regiao.boxes) (bags[b.mat] || (bags[b.mat] = new Bag())).box(b.cx, b.cy, b.cz, b.sx, b.sy, b.sz);

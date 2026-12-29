@@ -562,9 +562,85 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
     });
   }
 
+  // ---------------- pedra (rochas e entulho): blocos irregulares com juntas fundas ----------------
+  function stone() {
+    return once('stone', () => {
+      const n = size;
+      const big = fbm(n, 21, 4, 5, 0.55), fine = fbm(n, 22, 48, 3, 0.5), tint = fbm(n, 23, 3, 3, 0.6);
+      // celulas de Voronoi (ladrilho continuo): cada pedra tem altura propria; a borda entre elas vira junta funda
+      const N = 7, pts = [], rand = mulberry32(24);
+      for (let i = 0; i < N * N; i++) pts.push([(i % N + 0.15 + rand() * 0.7) / N, (Math.floor(i / N) + 0.15 + rand() * 0.7) / N, rand()]);
+      const cellH = new Float32Array(n * n), edge = new Float32Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const u = x / n, v = y / n; let d1 = 9, d2 = 9, id = 0;
+        const cx = Math.floor(u * N), cy = Math.floor(v * N);
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const gx = cx + ox, gy = cy + oy, wx = ((gx % N) + N) % N, wy = ((gy % N) + N) % N, p = pts[wy * N + wx];
+          const dx = p[0] + (gx - wx) / N - u, dy = p[1] + (gy - wy) / N - v, d = Math.hypot(dx, dy);
+          if (d < d1) { d2 = d1; d1 = d; id = p[2]; } else if (d < d2) d2 = d;
+        }
+        const i = y * n + x; cellH[i] = id; edge[i] = Math.min(1, (d2 - d1) * N * 2.6);
+      }
+      return build(n,
+        () => { const h = new Float32Array(n * n); for (let i = 0; i < h.length; i++) h[i] = edge[i] * (0.55 + cellH[i] * 0.2 + big[i] * 0.15 + fine[i] * 0.1); return h; },
+        (x, y, i, h, o) => { const v = 0.40 + (cellH[i] - 0.5) * 0.14 + (big[i] - 0.5) * 0.2 + (fine[i] - 0.5) * 0.12 - (1 - edge[i]) * 0.16; const w = tint[i] - 0.5; o[0] = v * (1.0 + w * 0.12); o[1] = v * 0.97; o[2] = v * (0.93 - w * 0.1); },
+        (x, y, i) => 0.88 + (fine[i] - 0.5) * 0.2 - edge[i] * 0.04,
+        3.4);
+    });
+  }
+
+  // ---------------- madeira: tabuas com veios, nos e frestas ----------------
+  function wood() {
+    return once('wood', () => {
+      const n = size, boards = 6, bw = n / boards;
+      const grainN = fbm(n, 31, 3, 4, 0.55), fibre = fbm(n, 32, 2, 3, 0.5), knotN = fbm(n, 33, 6, 2, 0.5), rand = mulberry32(34);
+      const boardTone = Array.from({ length: boards }, () => rand()), boardShift = Array.from({ length: boards }, () => rand() * 40);
+      const knots = Array.from({ length: 5 }, () => [rand() * n, rand() * n, 10 + rand() * 12]);
+      const hgt = new Float32Array(n * n), shade = new Float32Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const b = Math.floor(x / bw), lx = (x - b * bw) / bw, i = y * n + x;
+        // veio: ondas longas na direcao Y, deformadas por ruido; nos distorcem as linhas ao redor
+        let warp = 0;
+        for (const k of knots) { const d = Math.hypot(((x - k[0] + n * 1.5) % n) - n / 2, ((y - k[1] + n * 1.5) % n) - n / 2); if (d < k[2] * 3) warp += Math.sin(d / k[2] * 3.1) * (1 - d / (k[2] * 3)) * 0.9; }
+        const ring = Math.sin((lx * 22 + boardShift[b] + grainN[i] * 7 + fibre[i] * 2 + warp * 3));
+        const veio = ring * 0.5 + 0.5;
+        const gap = Math.min(lx, 1 - lx) < 0.025 ? 1 : 0;                  // fresta entre tabuas
+        hgt[i] = (1 - gap) * (0.7 + veio * 0.12 + fibre[i] * 0.1 + Math.max(0, warp) * 0.05) - gap * 0.2;
+        shade[i] = (1 - gap * 0.7) * (0.5 + boardTone[b] * 0.14 + veio * 0.12 + (fibre[i] - 0.5) * 0.1 - Math.max(0, warp) * 0.08);
+      }
+      return build(n, () => hgt,
+        (x, y, i, h, o) => { const v = shade[i]; o[0] = v * 0.86 + 0.02; o[1] = v * 0.62; o[2] = v * 0.40; },
+        (x, y, i) => 0.78 + (fibre[i] - 0.5) * 0.2 + (knotN[i] - 0.5) * 0.1,
+        2.4);
+    });
+  }
+
+  // ---------------- telha ceramica: fileiras de telhas em escama com canaletas ----------------
+  function roofTile() {
+    return once('roofTile', () => {
+      const n = size, cols = 8, rows = 8, tw = n / cols, th = n / rows;
+      const grit = fbm(n, 41, 32, 3, 0.5), stain = fbm(n, 42, 3, 4, 0.6), rand = mulberry32(43);
+      const tone = Array.from({ length: cols * rows }, () => rand());
+      const hgt = new Float32Array(n * n), shade = new Float32Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const r = Math.floor(y / th), ly = (y - r * th) / th;
+        const xs = x + (r % 2) * (tw / 2), c = Math.floor(xs / tw) % cols, lx = (xs % tw) / tw, i = y * n + x;
+        const curve = Math.sin(lx * Math.PI);                                  // seccao em "meia-cana" da telha
+        const lap = ly * ly;                                                   // a telha de baixo sobrepoe a de cima: degrau na borda inferior
+        const ridge = ly > 0.9 ? (1 - ly) * 10 : 1;                            // aresta inferior grossa
+        hgt[i] = (0.35 + curve * 0.45) * (0.55 + lap * 0.45) * Math.min(1, ridge * 0.9 + 0.1) + grit[i] * 0.04 - (lx < 0.04 || lx > 0.96 ? 0.12 : 0);
+        shade[i] = 0.46 + tone[(r % rows) * cols + c] * 0.2 + curve * 0.08 + (grit[i] - 0.5) * 0.14 - Math.max(0, stain[i] - 0.55) * 0.35 - (ly > 0.92 ? 0.12 : 0);
+      }
+      return build(n, () => hgt,
+        (x, y, i, h, o) => { const v = shade[i]; const moss = Math.max(0, stain[i] - 0.6) * 0.5; o[0] = v * 1.12 * (1 - moss * 0.4); o[1] = v * 0.56 + moss * 0.1; o[2] = v * 0.42; },
+        (x, y, i) => 0.7 + (grit[i] - 0.5) * 0.25 + Math.max(0, stain[i] - 0.6) * 0.2,
+        3.0);
+    });
+  }
+
   return {
     concrete, metalPanel, fabric, molle, rubber, crate, stripes, backstop,
-    silhouettePaper, steelPlate, textTexture, bulletHole, flashTexture,
+    stone, wood, roofTile, silhouettePaper, steelPlate, textTexture, bulletHole, flashTexture,
   };
 }
 

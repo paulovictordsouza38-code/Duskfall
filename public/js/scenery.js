@@ -158,12 +158,41 @@ export function buildScenery(scene, lib, renderer) {
   const regiao = buildRegiao();
 
   // ---------------------------------------------------------------- ceu
-  const skyTex = gradientTexture([
-    [0.00, '#1c5fc6'], [0.18, '#3b84dc'], [0.34, '#72b1ee'], [0.45, '#b4dbf8'], [0.50, '#e0f1fc'],
-    [0.52, '#a8c2cc'], [0.60, '#8e9c94'], [1.00, '#6c7a6e'],
-  ]);
-  const skyGeo = new THREE.SphereGeometry(240, 24, 16);
-  const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+  // HDRI procedural de fim de tarde: o MESMO shader desenha o ceu visivel (comprimido para tela) e e fotografado numa cubemap HDR
+  // (PMREM) que vira o ambiente que ilumina e reflete em toda a cena (scene.environment, ligado no main.js ao ar livre)
+  const SUN_DIR = new THREE.Vector3(-70, 22, -210).normalize();   // mesma direcao do disco solar
+  const skyFrag = (ldr) => `
+    varying vec3 vDir;
+    uniform vec3 uSun;
+    vec3 skyHDR(vec3 d) {
+      float h = d.y, e = clamp(h, 0.0, 1.0);
+      vec3 col = mix(vec3(1.55, 0.80, 0.46), vec3(0.78, 0.60, 0.66), smoothstep(0.0, 0.16, e));   // horizonte alaranjado -> rosado
+      col = mix(col, vec3(0.16, 0.30, 0.62), smoothstep(0.10, 0.75, e));                          // -> azul do zenite
+      col = mix(col, vec3(0.06, 0.13, 0.38), smoothstep(0.65, 1.0, e));
+      float sd = max(dot(d, uSun), 0.0);
+      col += vec3(1.5, 0.58, 0.20) * pow(sd, 5.0) * 0.8 * exp(-e * 3.5);                          // brilho largo e quente em volta do sol
+      col += vec3(2.2, 1.4, 0.8) * pow(sd, 48.0) * 1.6;                                           // halo
+      col += vec3(60.0, 46.0, 30.0) * smoothstep(0.99965, 0.99985, sd);                           // disco (energia alta: so o HDR guarda isso)
+      col = mix(vec3(0.22, 0.16, 0.12), col, smoothstep(-0.06, 0.0, h));                          // abaixo do horizonte: chao quente escuro
+      return col;
+    }
+    void main() {
+      vec3 c = skyHDR(normalize(vDir));
+      ${ldr ? 'c = c / (1.0 + c * 0.55); gl_FragColor = vec4(c, 1.0);\n      #include <colorspace_fragment>' : 'gl_FragColor = vec4(c, 1.0);'}
+    }`;
+  const skyVert = 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  const skyMat = (ldr) => new THREE.ShaderMaterial({ vertexShader: skyVert, fragmentShader: skyFrag(ldr), uniforms: { uSun: { value: SUN_DIR } }, side: THREE.BackSide, depthWrite: false, fog: false });
+  let skyEnv = null;
+  try {
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat(false)));
+    const pm = new THREE.PMREMGenerator(renderer);
+    skyEnv = pm.fromScene(envScene, 0, 0.1, 100).texture;
+    pm.dispose();
+    envScene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  } catch (e) { skyEnv = null; }
+  const skyGeo = new THREE.SphereGeometry(240, 32, 16);
+  const sky = new THREE.Mesh(skyGeo, skyMat(true));
   sky.renderOrder = -10;
   sky.userData.dynamic = true;
   sky.frustumCulled = false;
@@ -172,7 +201,7 @@ export function buildScenery(scene, lib, renderer) {
   // nuvens brancas macias (sprites filhos do ceu: acompanham a camera, quase sem custo)
   {
     const ct = glowTexture();
-    const cm = new THREE.SpriteMaterial({ map: ct, color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, fog: false, toneMapped: false });
+    const cm = new THREE.SpriteMaterial({ map: ct, color: 0xffcfa0, transparent: true, opacity: 0.8, depthWrite: false, fog: false, toneMapped: false });
     const spots = [[-160, 70, -120, 90], [-40, 95, -200, 110], [120, 80, -150, 100], [190, 60, 20, 80], [-190, 55, 40, 90], [40, 110, 180, 120], [-80, 85, 170, 100], [150, 100, -60, 70]];
     for (const [x, y, z, w] of spots) {
       const c = new THREE.Sprite(cm);
@@ -183,7 +212,7 @@ export function buildScenery(scene, lib, renderer) {
 
   const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
   sun.position.set(-70, 22, -210);
-  sun.material.color.set(0xfff2c8);
+  sun.material.color.set(0xffd9a0);
   sun.scale.set(150, 150, 1);
   sun.renderOrder = -9;
   sun.userData.dynamic = true;
@@ -215,6 +244,7 @@ export function buildScenery(scene, lib, renderer) {
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3));
     geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
+    geo.computeVertexNormals();   // o chao agora recebe luz (bump/rugosidade): precisa de normais
     geo.computeBoundingSphere();
     const tm = groundMat({ vertexColors: true });
     const terrain = new THREE.Mesh(geo, tm);
@@ -261,7 +291,7 @@ export function buildScenery(scene, lib, renderer) {
       const snow = Math.max(0, (h - 105) / 25); R += (0.93 - R) * snow; G += (0.95 - G) * snow; B += (0.98 - B) * snow;
       R *= shade; G *= shade; B *= shade;
       const rad = r0 + (r1 - r0) * r / NR, haze = Math.min(0.78, 0.18 + (rad - r0) / (r1 - r0) * 0.6);   // nevoa de distancia
-      col[k * 3] = R + (0.66 - R) * haze; col[k * 3 + 1] = G + (0.76 - G) * haze; col[k * 3 + 2] = B + (0.84 - B) * haze;
+      col[k * 3] = R + (0.80 - R) * haze; col[k * 3 + 1] = G + (0.62 - G) * haze; col[k * 3 + 2] = B + (0.60 - B) * haze;   // nevoa rosada do fim de tarde
     }
     const idx = new Uint32Array(NA * NR * 6); let q = 0;
     for (let a = 0; a < NA; a++) for (let r = 0; r < NR; r++) {
@@ -1065,5 +1095,5 @@ export function buildScenery(scene, lib, renderer) {
 
   buildGround();   // por ultimo: a mascara do ruido precisa de todos os colisores prontos
 
-  return { root, update, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
+  return { root, update, skyEnv, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

@@ -75,7 +75,8 @@ const camera = new THREE.PerspectiveCamera(TP_FOV, 1, 0.03, 700);
 scene.add(camera);
 
 const lib = createTextureLib(renderer, { size: QUALITY[qualityName].tex });
-scene.environment = buildEnvironment(renderer);
+const roomEnv = buildEnvironment(renderer);
+scene.environment = roomEnv;
 scene.environmentIntensity = 0.45;
 const world = buildWorld(scene, lib, renderer);
 // luzes naturais: sol quente (so ao ar livre), luz de ceu mais forte fora da sala e uma luz de apoio que acompanha o jogador
@@ -88,6 +89,13 @@ const skyFill = new THREE.HemisphereLight(0xbfdcff, 0x8c7d66, 0);
 scene.add(skyFill);
 const HEMI_BASE = world.hemi.intensity;
 const scenery = buildScenery(scene, lib, renderer);
+// HDRI de fim de tarde ilumina e reflete na cena inteira ao ar livre; dentro da sala continua o ambiente da sala
+const SKY_ENV_I = 0.7;
+function applyEnv(od) {
+  const sky = !!scenery.skyEnv && od > 0.5;
+  scene.environment = sky ? scenery.skyEnv : roomEnv;
+  scene.environmentIntensity = sky ? SKY_ENV_I : 0.45 + 0.5 * od;
+}
 for (const c of scenery.colliders) world.colliders.push(c); // da para sair pelas janelas; predios e guindastes sao solidos
 for (const e of scenery.elevators) e.group.userData.noAuto = true;
 
@@ -1995,7 +2003,7 @@ function update(dt) {
   sun.target.position.set(player.x, player.y, player.z);
   skyFill.intensity = 0.9 * od;
   world.hemi.intensity = HEMI_BASE + 0.25 * od;
-  scene.environmentIntensity = 0.45 + 0.5 * od;
+  applyEnv(od);
   keyLight.intensity = 0.55 + 0.5 * od;
   keyLight.position.set(player.x + Math.sin(view.yaw) * 4 + 2.5, player.y + 5, player.z + Math.cos(view.yaw) * 4);
   keyLight.target.position.set(player.x, player.y + 1, player.z);
@@ -2113,7 +2121,7 @@ function lobbyScene(dt) {
   // sol quente de por do sol tambem no lobby
   state.outdoor += (1 - state.outdoor) * Math.min(1, 3 * dt);
   const od = state.outdoor;
-  sun.intensity = 3.2 * od; skyFill.intensity = 0.9 * od; keyLight.intensity = 0.55 + 0.5 * od;
+  sun.intensity = 3.2 * od; skyFill.intensity = 0.9 * od; keyLight.intensity = 0.55 + 0.5 * od; applyEnv(od);
   sun.position.set(player.x - 30, 40, player.z - 30);
   sun.target.position.set(player.x, 0, player.z);
   const ang = player.hipsYaw + lobbyYaw + (lobbyTouched ? 0 : Math.sin(state.time * 0.35) * 0.55);   // vai e volta; depois de arrastar, fica onde voce deixou
@@ -2217,7 +2225,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v35';
+    if (el) el.textContent = fps + ' fps · v36';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

@@ -83,10 +83,10 @@ export function buildNoiseMask(colliders, x0 = -86, x1 = 86, z0 = -312, z1 = -17
     if (j < nz - 1) { d = Math.min(d, D[k + nx] + 1); if (i < nx - 1) d = Math.min(d, D[k + nx + 1] + S2); if (i > 0) d = Math.min(d, D[k + nx - 1] + S2); }
     D[k] = d;
   }
-  return (x, z) => {
-    const i = Math.min(nx - 1, Math.max(0, Math.round((x - x0) / cell))), j = Math.min(nz - 1, Math.max(0, Math.round((z - z0) / cell)));
-    return smooth((D[j * nx + i] * cell - near) / ramp);
-  };
+  const at = (x, z) => { const i = Math.min(nx - 1, Math.max(0, Math.round((x - x0) / cell))), j = Math.min(nz - 1, Math.max(0, Math.round((z - z0) / cell))); return D[j * nx + i] * cell; };
+  const fn = (x, z) => smooth((at(x, z) - near) / ramp);
+  fn.dist = at;   // distancia (m) ate o colisor mais proximo (usada para escurecer cantinhos do chao)
+  return fn;
 }
 
 function flatMask(x, z) {

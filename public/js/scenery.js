@@ -235,13 +235,16 @@ export function buildScenery(scene, lib, renderer) {
   };
   const buildGround = () => {
     // o ruido procedural so vale longe das construcoes (mascara pelos colisores); depois o relevo vale para jogador, bots, itens, granadas e tiros
-    setNoiseMask(buildNoiseMask(colliders));
+    const nmask = buildNoiseMask(colliders);
+    setNoiseMask(nmask);
     setTerrain(makeTerrainSurface(-84, 84, -312, -17, 3));
     // chao com relevo: malha de 3 m em volta da area jogavel + planos simples (sem relevo) mais longe
     const g = buildTerrainGrid(-84, 84, -312, -17, 3);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
+    // oclusao de ambiente do chao (assada nos vertices): escurece o pe das paredes, cantos e debaixo das coisas
+    for (let i = 0; i < g.pos.length / 3; i++) { const d = nmask.dist(g.pos[i * 3], g.pos[i * 3 + 2]); const ao = 1 - 0.42 * Math.exp(-d / 2.4); g.col[i * 3] *= ao; g.col[i * 3 + 1] *= ao; g.col[i * 3 + 2] *= ao; }
     geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3));
     geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
     geo.computeVertexNormals();   // o chao agora recebe luz (bump/rugosidade): precisa de normais
@@ -329,10 +332,29 @@ export function buildScenery(scene, lib, renderer) {
   const mStone = mat(0xffffff, stoneSet.map, 0.12, 0.34, 0.92, 0, null, 1, stoneSet.bumpMap, 4);   // pedra: bump mapping (sem normal map)
   const mWood = mat(0xffffff, woodSet.map, 0.14, 0.36, 0.85, 0, woodSet.normalMap, 0.9);
   const tileT = tiled(tileSet, 9);
-  const wetSet = lib.asphaltWet(), wetT = tiled(wetSet, 8);
-  const wetBump = wetSet.bumpMap.clone(); wetBump.repeat.set(8, 8); wetBump.needsUpdate = true;
+  const wetSet = lib.asphaltWet(), wetT = tiled(wetSet, 1);
+  const wetBump = wetSet.bumpMap.clone(); wetBump.needsUpdate = true;
   // asfalto molhado: rugosidade baixa (brilha com o sol), poças quase espelhadas; sem brilho proprio forte para o reflexo aparecer
   const mAsphalt = mat(0xffffff, wetT.map, 0.08, 0.22, 1, 0, null, 1, wetBump, 2, wetT.roughnessMap);
+  // o asfalto usa coordenadas de MUNDO (x,z): a textura nao estica nas ruas compridas, tem o mesmo tamanho em qualquer lugar
+  mAsphalt.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 awp = vec4( transformed, 1.0 );
+      #ifdef USE_INSTANCING
+        awp = instanceMatrix * awp;
+      #endif
+      awp = modelMatrix * awp;
+      vec2 awuv = awp.xz * 0.2;
+      #ifdef USE_MAP
+        vMapUv = awuv;
+      #endif
+      #ifdef USE_ROUGHNESSMAP
+        vRoughnessMapUv = awuv;
+      #endif
+      #ifdef USE_BUMPMAP
+        vBumpMapUv = awuv;
+      #endif`);
+  };
   const mTile = mat(0xffffff, tileT.map, 0.2, 0.3, 0.8, 0, tileT.normalMap, 1.3);
   const mDeck = mat(0x59534c, metalSet.map, 0.2, 0.34, 0.8, 0.4);
 

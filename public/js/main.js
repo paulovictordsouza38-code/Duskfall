@@ -66,6 +66,20 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;   // PCF com raio: da para variar a maciez por pixel (abaixo)
+// oclusao de ambiente (cantinhos escuros): o pe de paredes e objetos, perto do chao, escurece; chao e tetos (normal vertical) ficam de fora
+const AO_GLSL = `
+  {
+    mat3 camR = transpose( mat3( viewMatrix ) );
+    vec3 aoWp = cameraPosition + camR * ( -vViewPosition );
+    vec3 aoWn = camR * normal;
+    float aoWall = 1.0 - smoothstep( 0.35, 0.8, abs( aoWn.y ) );
+    float aoLow = 1.0 - smoothstep( 0.0, 1.3, aoWp.y );
+    outgoingLight *= 1.0 - 0.42 * aoWall * aoLow;
+  }
+  #include <opaque_fragment>`;
+for (const k of ['standard', 'physical']) {
+  if (THREE.ShaderLib[k] && !THREE.ShaderLib[k].fragmentShader.includes('aoWall')) THREE.ShaderLib[k].fragmentShader = THREE.ShaderLib[k].fragmentShader.replace('#include <opaque_fragment>', AO_GLSL);
+}
 // sombra do sol: nitida perto da camera/personagem e cada vez mais macia com a distancia (o raio do filtro cresce com a distancia)
 THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(
   'directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ]',
@@ -2246,7 +2260,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v39';
+    if (el) el.textContent = fps + ' fps · v40';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

@@ -1123,7 +1123,7 @@ export function buildScenery(scene, lib, renderer) {
   buildGround();   // por ultimo: a mascara do ruido precisa de todos os colisores prontos
 
   // ---------------------------------------------------------------- G) luzes praticas: janelas acesas, postes e fogueira no meio da vila
-  const RAVINE_Z0 = RAVINA.z0, RAVINE_Z1 = RAVINA.z1;   // z0 = -121 (lado das casas), z1 = -141
+  const RAVINE_Z0 = RAVINA.z0, RAVINE_Z1 = RAVINA.z1, BRIDGE_X = [60, -66];   // z0 = -121 (lado das casas), z1 = -141
   const practical = { t: 0, winMats: [], fireLight: null, flames: [], fireGlow: null };
   {
     const big = colliders.filter((c) => (c.maxX - c.minX) <= 60 && (c.maxZ - c.minZ) <= 60);
@@ -1339,9 +1339,27 @@ export function buildScenery(scene, lib, renderer) {
   {
     const RIVER_LEVEL = -4.9;                                   // ravina: fundo a -6 m => cerca de 1,1 m de agua no meio
     const sunDirW = new THREE.Vector3(-70, 22, -210);
-    const river = new PlanarWater({ x0: -84.5, x1: 84.5, z0: RAVINE_Z1, z1: RAVINE_Z0, level: RIVER_LEVEL, sunDir: sunDirW, mirror: 0.8 });
+    const river = new PlanarWater({ x0: -84.5, x1: 84.5, z0: RAVINE_Z1, z1: RAVINE_Z0, level: RIVER_LEVEL, sunDir: sunDirW, mirror: 0.22, bed: [RAVINE_Z0, RAVINE_Z1, 6], hide: [sky, sun] });
     root.add(river.mesh);
     waterBodies.river = river;
+    // pedras no leito do rio (para a refracao ter o que mostrar): pequenas e algumas grandes que furam a superficie
+    {
+      const rockG = new THREE.IcosahedronGeometry(1, 1);
+      const pp = rockG.attributes.position; const hs = new Map();
+      for (let i = 0; i < pp.count; i++) { const k = pp.getX(i).toFixed(2) + pp.getY(i).toFixed(2) + pp.getZ(i).toFixed(2); if (!hs.has(k)) hs.set(k, 0.75 + Math.random() * 0.5); const f = hs.get(k); pp.setXYZ(i, pp.getX(i) * f, pp.getY(i) * f * 0.7, pp.getZ(i) * f); }
+      rockG.computeVertexNormals();
+      const rr = rng(4242), pts = [];
+      for (let k = 0; k < 4000 && pts.length < 150; k++) {
+        const x = -82 + rr() * 164, z = RAVINE_Z1 + rr() * (RAVINE_Z0 - RAVINE_Z1);
+        const y = terrainHeight(x, z);
+        if (y > RIVER_LEVEL - 0.12 || y < -6.2) continue;
+        if (BRIDGE_X.some((bx) => Math.abs(x - bx) < 4.5)) continue;           // longe dos pilares das pontes
+        pts.push([x, y, z, rr() < 0.12 ? 0.7 + rr() * 0.6 : 0.18 + rr() * 0.4]);
+      }
+      const rocks = new THREE.InstancedMesh(rockG, mStone, pts.length), dm = new THREE.Object3D();
+      pts.forEach(([x, y, z, sc], i) => { dm.position.set(x, y + sc * 0.2, z); dm.rotation.set(rr() * 6, rr() * 6, rr() * 6); dm.scale.set(sc, sc, sc); dm.updateMatrix(); rocks.setMatrixAt(i, dm.matrix); });
+      rocks.userData.noAuto = true; rocks.userData.noMerge = true; rocks.frustumCulled = false; root.add(rocks);
+    }
     // lagos/pocas: bacias do terreno (fora da ravina e das ruas), sem cobrir construcoes
     const big2 = colliders.filter((c) => (c.maxX - c.minX) <= 60 && (c.maxZ - c.minZ) <= 60);
     const nearStruct = (x, z) => big2.some((c) => x > c.minX - 1.2 && x < c.maxX + 1.2 && z > c.minZ - 1.2 && z < c.maxZ + 1.2);

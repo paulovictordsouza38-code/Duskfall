@@ -2259,7 +2259,7 @@ function frame(now) {
     const rv = scenery.water && scenery.water.river;
     if (rv) {
       const mirrorOn = state.outdoor > 0.4 && !leve && qualityName !== 'baixa';
-      rv.uniforms.uMirror.value = mirrorOn ? 0.8 : 0.0;
+      rv.uniforms.uMirror.value = mirrorOn ? 0.22 : 0.0;
       if (mirrorOn) { try { rv.render(renderer, scene, camera, qualityName === 'alta' ? 1 : 2); } catch (err) { rv.mesh.visible = true; } } else rv.mesh.visible = true;
     }
   }
@@ -2268,7 +2268,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v41';
+    if (el) el.textContent = fps + ' fps · v42';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

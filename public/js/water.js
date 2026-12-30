@@ -6,15 +6,20 @@ const VERT = `
   uniform mat4 textureMatrix;
   varying vec4 vProj;
   varying vec3 vWorld;
+  varying vec4 vScr;
   void main() {
     vec4 w = modelMatrix * vec4( position, 1.0 );
     vWorld = w.xyz;
     vProj = textureMatrix * w;
     gl_Position = projectionMatrix * viewMatrix * w;
+    vScr = gl_Position;
   }`;
 const FRAG = `
   #include <common>
   uniform sampler2D tReflect;
+  uniform sampler2D tRefract;
+  uniform float uLevel;
+  uniform vec3 uBed;
   uniform float uTime;
   uniform vec3 uSunDir;
   uniform vec3 uSunCol;
@@ -22,6 +27,7 @@ const FRAG = `
   uniform float uMirror;
   varying vec4 vProj;
   varying vec3 vWorld;
+  varying vec4 vScr;
   vec2 ripple( vec2 p, float t ) {
     vec2 a = vec2( sin( p.x * 0.9 + t * 1.7 + sin( p.y * 0.7 ) * 1.3 ), cos( p.y * 1.1 - t * 1.1 + p.x * 0.3 ) ) * 0.5;
     vec2 b = vec2( sin( p.x * 2.3 - t * 2.1 + p.y * 0.8 ), cos( p.y * 2.7 + t * 1.8 - p.x * 0.5 ) ) * 0.25;
@@ -34,9 +40,19 @@ const FRAG = `
     float k = 1.0 / max( vProj.w, 0.001 );
     vec2 uv = vProj.xy * k + r * 0.011;
     vec3 refl = texture2D( tReflect, uv ).rgb;
-    float fres = pow( 1.0 - clamp( V.y, 0.0, 1.0 ), 3.0 );
-    float m = mix( uMirror, 1.0, fres );
-    vec3 col = mix( uDeep, refl, m );
+    // profundidade pelo perfil da ravina (uBed = z0, z1, profundidade): raso nas margens, fundo no meio
+    float rz = ( vWorld.z - uBed.x ) / ( uBed.y - uBed.x );
+    float bed = ( rz > 0.0 && rz < 1.0 ) ? -uBed.z * 0.5 * ( 1.0 - cos( 6.2831853 * rz ) ) : 0.0;
+    float depth = clamp( uLevel - bed, 0.0, 8.0 );
+    // refracao: o fundo e as pedras aparecem deslocados pela onda; o desvio some nas margens (raso) para nao puxar o que esta fora da agua
+    vec2 suv = vScr.xy / vScr.w * 0.5 + 0.5;
+    vec2 off = r * 0.035 * smoothstep( 0.0, 0.7, depth );
+    vec3 refr = texture2D( tRefract, clamp( suv + off, 0.002, 0.998 ) ).rgb;
+    vec3 absorb = exp( -depth * vec3( 0.50, 0.20, 0.15 ) );             // vermelho some primeiro: agua verde-azulada
+    vec3 under = refr * absorb + uDeep * ( 1.0 - absorb );
+    float fres = pow( 1.0 - clamp( V.y, 0.0, 1.0 ), 4.0 );
+    float m = mix( uMirror, 1.0, fres ) * smoothstep( 0.0, 0.4, depth );
+    vec3 col = mix( under, refl, m );
     vec3 n = normalize( vec3( r.x * 0.12, 1.0, r.y * 0.12 ) );
     vec3 Hh = normalize( V + uSunDir );
     col += uSunCol * pow( max( dot( n, Hh ), 0.0 ), 260.0 ) * 2.5;
@@ -47,10 +63,14 @@ const FRAG = `
 
 export class PlanarWater {
   /** box = {x0,x1,z0,z1}; level = altura (y) da superficie */
-  constructor({ x0, x1, z0, z1, level, sunDir, mirror = 0.8 }) {
+  constructor({ x0, x1, z0, z1, level, sunDir, mirror = 0.5, bed = [0, 1, 0], hide = [] }) {
+    this.hide = hide;
     this.level = level;
     this.box = new THREE.Box3(new THREE.Vector3(x0, level - 1, z0), new THREE.Vector3(x1, level + 14, z1));
     this.rt = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType, samples: 0 });
+    this.rtR = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType, samples: 0 });
+    this.rtR.texture.generateMipmaps = false; this.rtR.texture.minFilter = THREE.LinearFilter;
+    this.planeBelow = new THREE.Plane(new THREE.Vector3(0, -1, 0), level);
     this.rt.texture.generateMipmaps = false;
     this.rt.texture.minFilter = THREE.LinearFilter;
     this.textureMatrix = new THREE.Matrix4();
@@ -60,7 +80,7 @@ export class PlanarWater {
     this._m = new THREE.Matrix4();
     this._tick = 0;
     this.uniforms = {
-      tReflect: { value: this.rt.texture }, textureMatrix: { value: this.textureMatrix }, uTime: { value: 0 },
+      tReflect: { value: this.rt.texture }, tRefract: { value: this.rtR.texture }, uLevel: { value: level }, uBed: { value: new THREE.Vector3(bed[0], bed[1], bed[2]) }, textureMatrix: { value: this.textureMatrix }, uTime: { value: 0 },
       uSunDir: { value: sunDir.clone().normalize() }, uSunCol: { value: new THREE.Color(1.0, 0.72, 0.4) },
       uDeep: { value: new THREE.Color(0.012, 0.05, 0.06) }, uMirror: { value: mirror },
     };
@@ -84,7 +104,7 @@ export class PlanarWater {
     // resolucao do reflexo: metade da tela, no maximo 640 de largura
     const sz = renderer.getDrawingBufferSize(new THREE.Vector2());
     const w = Math.max(128, Math.min(640, Math.round(sz.x * 0.5))), h = Math.max(96, Math.round(w * sz.y / sz.x));
-    if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
+    if (this.rt.width !== w || this.rt.height !== h) { this.rt.setSize(w, h); this.rtR.setSize(w, h); }
     // camera espelhada: posicao e direcao refletidas no plano y = level
     const c = camera, v = this.vcam, L = this.level;
     const dir = new THREE.Vector3(); c.getWorldDirection(dir);
@@ -106,6 +126,19 @@ export class PlanarWater {
     renderer.render(scene, v);
     renderer.setRenderTarget(prevRT);
     renderer.clippingPlanes = prevClip;
+    renderer.shadowMap.autoUpdate = prevAuto;
+    // refracao: o que esta ABAIXO da superficie, visto pela camera de verdade (sem ceu, fundo escuro)
+    const prevBg = scene.background, vis = this.hide.map((o) => o.visible);
+    this.hide.forEach((o) => { o.visible = false; });
+    scene.background = this._bg || (this._bg = new THREE.Color(0x04161a));
+    renderer.clippingPlanes = [this.planeBelow];
+    renderer.setRenderTarget(this.rtR);
+    renderer.clear();
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(prevRT);
+    renderer.clippingPlanes = prevClip;
+    scene.background = prevBg;
+    this.hide.forEach((o, i) => { o.visible = vis[i]; });
     renderer.shadowMap.autoUpdate = prevAuto;
     this.mesh.visible = true;
     return true;

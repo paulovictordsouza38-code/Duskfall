@@ -266,6 +266,7 @@ export function buildWorld(scene, lib, renderer) {
     sp.shadow.mapSize.set(1024, 1024);
     sp.shadow.camera.near = 0.6;
     sp.shadow.camera.far = 22;
+    sp.shadow.radius = 2.2;   // tipo PCF por raio
     sp.shadow.bias = -0.0004;
     sp.shadow.normalBias = 0.02;
     scene.add(sp, sp.target);

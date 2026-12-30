@@ -65,7 +65,11 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;   // PCF com raio: da para variar a maciez por pixel (abaixo)
+// sombra do sol: nitida perto da camera/personagem e cada vez mais macia com a distancia (o raio do filtro cresce com a distancia)
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(
+  'directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ]',
+  'directionalLightShadow.shadowRadius * mix( 0.55, 4.0, smoothstep( 6.0, 75.0, length( vViewPosition ) ) ), vDirectionalShadowCoord[ i ]');
 renderer.shadowMap.autoUpdate = false; // sombras atualizadas sob controle (menos custo por quadro)
 
 const scene = new THREE.Scene();
@@ -82,6 +86,10 @@ const world = buildWorld(scene, lib, renderer);
 // luzes naturais: sol quente (so ao ar livre), luz de ceu mais forte fora da sala e uma luz de apoio que acompanha o jogador
 const sun = new THREE.DirectionalLight(0xfff0d2, 0);
 sun.position.set(-40, 70, -30);
+sun.shadow.camera.left = -56; sun.shadow.camera.right = 56; sun.shadow.camera.top = 56; sun.shadow.camera.bottom = -56;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 240;
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05; sun.shadow.radius = 1;
+sun.shadow.autoUpdate = false;                       // so redesenha junto com as outras sombras (a cada 4 quadros)
 scene.add(sun, sun.target);
 const keyLight = new THREE.DirectionalLight(0xfff6e8, 0.7);
 scene.add(keyLight, keyLight.target);
@@ -151,6 +159,15 @@ if (autoAdded) console.info('colisores automaticos adicionados:', autoAdded);
   scenery.root.updateMatrixWorld(true);
 })();
 
+// quem projeta e quem recebe a sombra do sol no cenario (antes da fusao: ela agrupa por essas marcas)
+scenery.root.traverse((o) => {
+  if (!o.isMesh || o.isSkinnedMesh) return;
+  const mt = o.material;
+  if (!mt || Array.isArray(mt) || mt.isShaderMaterial || mt.transparent || !mt.isMeshStandardMaterial) return;
+  o.receiveShadow = true;
+  o.castShadow = !o.userData.ground;
+});
+
 // junta o cenario fixo em poucos blocos: o celular desenha bem menos coisas por quadro (visual igual)
 try {
   const mr = mergeStaticMeshes(THREE, scenery.root);
@@ -173,10 +190,13 @@ function applyQuality(name, keepLeve) {
   const sh = leve ? 0 : q.shadows;
   renderer.shadowMap.enabled = sh > 0;
   world.setShadowQuality(sh, q.shadowSize);
+  sun.castShadow = sh > 0;
+  const sunMap = sh > 1 ? 2048 : 1536;
+  if (sun.shadow.mapSize.x !== sunMap) { sun.shadow.mapSize.set(sunMap, sunMap); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
   world.setLightCount(leve ? 1 : q.lights);
   fx.setLite(leve);
   try { explosives.smokeCount = leve ? 14 : 24; } catch (e) { /* ainda nao criado */ }
-  if (character.skin) character.skin.setShadows(sh > 1);
+  if (character.skin) character.skin.setShadows(sh > 0);
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   resize();
   try { localStorage.setItem('sala_quality', name); localStorage.setItem('sala_leve', leve ? '1' : '0'); } catch (e) { /* ignora */ }
@@ -1999,8 +2019,9 @@ function update(dt) {
   state.outdoor += (outside - state.outdoor) * Math.min(1, 3 * dt);
   const od = state.outdoor;
   sun.intensity = 3.2 * od;
-  sun.position.set(player.x - 40, player.y + 70, player.z - 30);
-  sun.target.position.set(player.x, player.y, player.z);
+  const ssx = Math.round(player.x * 2) / 2, ssz = Math.round(player.z * 2) / 2;   // alinhado a uma grade: a sombra nao "pisca" quando voce anda
+  sun.position.set(ssx - 40, player.y + 70, ssz - 30);
+  sun.target.position.set(ssx, player.y, ssz);
   skyFill.intensity = 0.9 * od;
   world.hemi.intensity = HEMI_BASE + 0.25 * od;
   applyEnv(od);
@@ -2219,13 +2240,13 @@ function frame(now) {
   else if (!state.started) lobbyScene(dt);
   scenery.update(camera, state.started && !state.paused ? dt : 0);
   shadowTick++;
-  if (renderer.shadowMap.enabled && (shadowTick % 4 === 0) && !(drop.phase && player.y > 25)) renderer.shadowMap.needsUpdate = true;   // la no alto nao ha sombra para ver
+  if (renderer.shadowMap.enabled && (shadowTick % 4 === 0) && !(drop.phase && player.y > 25)) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = state.outdoor > 0.05; }   // la no alto nao ha sombra para ver
   renderer.render(scene, camera);
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v37';
+    if (el) el.textContent = fps + ' fps · v38';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

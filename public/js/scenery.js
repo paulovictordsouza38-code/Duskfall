@@ -249,7 +249,7 @@ export function buildScenery(scene, lib, renderer) {
     const tm = groundMat({ vertexColors: true });
     const terrain = new THREE.Mesh(geo, tm);
     terrain.name = 'relevo';
-    terrain.userData.noMerge = true; terrain.userData.noAuto = true;
+    terrain.userData.noMerge = true; terrain.userData.noAuto = true; terrain.userData.ground = true;
     root.add(terrain);
     const farMat = groundMat({});
     const farPlane = (x0, x1, z0, z1) => {
@@ -259,6 +259,7 @@ export function buildScenery(scene, lib, renderer) {
       const pp = pg.attributes.position;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (pp.getX(i) + (x0 + x1) / 2) / 10.5, (pp.getZ(i) + (z0 + z1) / 2) / 10.5);
       const m = new THREE.Mesh(pg, farMat);
+      m.userData.ground = true;
       m.position.set((x0 + x1) / 2, -0.01, (z0 + z1) / 2);
       root.add(m);
     };

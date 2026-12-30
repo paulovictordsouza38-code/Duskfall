@@ -2279,14 +2279,14 @@ function frame(now) {
     const dofWant = !!dof && !leve && qualityName !== 'baixa' && state.outdoor > 0.05;
     const fd = Math.hypot(camera.position.x - player.x, camera.position.y - (player.y + 1.0), camera.position.z - player.z);
     let drawn = false;
-    if (dof) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
+    if (dof) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt, dofWant && state.started && !state.paused && !drop.phase ? Math.max(0, Math.min(1, (player.speed - WALK * 1.15) / (RUN - WALK * 1.15))) : 0); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
     if (!drawn) { renderer.setRenderTarget(null); renderer.render(scene, camera); }
   }
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v47';
+    if (el) el.textContent = fps + ' fps · v48';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

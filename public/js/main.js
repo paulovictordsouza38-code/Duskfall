@@ -2255,12 +2255,20 @@ function frame(now) {
   scenery.update(camera, state.started && !state.paused ? dt : 0);
   shadowTick++;
   if (renderer.shadowMap.enabled && (shadowTick % 4 === 0) && !(drop.phase && player.y > 25)) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = state.outdoor > 0.05; }   // la no alto nao ha sombra para ver
+  { // reflexo planar do rio (espelho): so quando a agua esta a vista, ao ar livre e fora do modo leve; senao agua escura simples
+    const rv = scenery.water && scenery.water.river;
+    if (rv) {
+      const mirrorOn = state.outdoor > 0.4 && !leve && qualityName !== 'baixa';
+      rv.uniforms.uMirror.value = mirrorOn ? 0.8 : 0.0;
+      if (mirrorOn) { try { rv.render(renderer, scene, camera, qualityName === 'alta' ? 1 : 2); } catch (err) { rv.mesh.visible = true; } } else rv.mesh.visible = true;
+    }
+  }
   renderer.render(scene, camera);
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v40';
+    if (el) el.textContent = fps + ' fps · v41';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

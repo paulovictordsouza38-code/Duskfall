@@ -8,6 +8,8 @@ import { makeBox, makeCircle, setTerrain } from './logic/collision.js';
 import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN } from './logic/terrain.js';
 import { buildRegiao, FLAT_ZONES, RAVINA } from './logic/regiao.js';
 import { buildCasas } from './logic/casas.js';
+import { findBasins } from './logic/basins.js';
+import { PlanarWater, makePondMaterial, pondGeometry } from './water.js';
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -1121,6 +1123,7 @@ export function buildScenery(scene, lib, renderer) {
   buildGround();   // por ultimo: a mascara do ruido precisa de todos os colisores prontos
 
   // ---------------------------------------------------------------- G) luzes praticas: janelas acesas, postes e fogueira no meio da vila
+  const RAVINE_Z0 = RAVINA.z0, RAVINE_Z1 = RAVINA.z1;   // z0 = -121 (lado das casas), z1 = -141
   const practical = { t: 0, winMats: [], fireLight: null, flames: [], fireGlow: null };
   {
     const big = colliders.filter((c) => (c.maxX - c.minX) <= 60 && (c.maxZ - c.minZ) <= 60);
@@ -1192,7 +1195,7 @@ export function buildScenery(scene, lib, renderer) {
     let fx = -36, fz = -102.5;
     outer: for (let r = 0; r <= 20; r += 2) for (let a = 0; a < 6.28; a += 0.8) {
       const x = -36 + Math.cos(a) * r, z = -102.5 + Math.sin(a) * r;
-      if (!blocked(x, z, 2.6)) { fx = x; fz = z; break outer; }
+      if (!blocked(x, z, 2.6) && terrainHeight(x, z) > -0.25 && Math.hypot(terrainHeight(x + 2, z) - terrainHeight(x - 2, z), terrainHeight(x, z + 2) - terrainHeight(x, z - 2)) < 0.5) { fx = x; fz = z; break outer; }
     }
     const fy = terrainHeight(fx, fz);
     const fire = new THREE.Group(); fire.position.set(fx, fy, fz); fire.userData.noAuto = true; fire.userData.noMerge = true;
@@ -1226,9 +1229,10 @@ export function buildScenery(scene, lib, renderer) {
     practical.fire = { x: fx, z: fz };
   }
 
+  const waterBodies = { river: null, ponds: [], tick: () => {} };
   const treeWind = { value: 0 };
   const updateLights = (dt) => {
-    practical.t += dt; const t = practical.t; treeWind.value = t;
+    practical.t += dt; const t = practical.t; treeWind.value = t; waterBodies.tick(dt);
     for (const w of practical.winMats) w.m.opacity = 0.32 + 0.03 * Math.sin(t * 1.3 + w.ph);
     const fl = 0.86 + 0.09 * Math.sin(t * 13.1) + 0.05 * Math.sin(t * 7.3 + 1.7) + 0.04 * Math.sin(t * 29.0);
     if (practical.fireLight) practical.fireLight.intensity = 40 * fl;
@@ -1331,5 +1335,29 @@ export function buildScenery(scene, lib, renderer) {
     make(false); make(true);
   }
 
-  return { root, update, skyEnv, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
+  // ---------------------------------------------------------------- I) agua: rio na ravina (espelho planar) + lagos/pocas nas crateras e valas
+  {
+    const RIVER_LEVEL = -4.9;                                   // ravina: fundo a -6 m => cerca de 1,1 m de agua no meio
+    const sunDirW = new THREE.Vector3(-70, 22, -210);
+    const river = new PlanarWater({ x0: -84.5, x1: 84.5, z0: RAVINE_Z1, z1: RAVINE_Z0, level: RIVER_LEVEL, sunDir: sunDirW, mirror: 0.8 });
+    root.add(river.mesh);
+    waterBodies.river = river;
+    // lagos/pocas: bacias do terreno (fora da ravina e das ruas), sem cobrir construcoes
+    const big2 = colliders.filter((c) => (c.maxX - c.minX) <= 60 && (c.maxZ - c.minZ) <= 60);
+    const nearStruct = (x, z) => big2.some((c) => x > c.minX - 1.2 && x < c.maxX + 1.2 && z > c.minZ - 1.2 && z < c.maxZ + 1.2);
+    const basins = findBasins(terrainHeight, { skip: (x, z) => (z < RAVINE_Z0 + 6 && z > RAVINE_Z1 - 6) || FLAT_ZONES.some((q) => x > q[0] - 2 && x < q[2] + 2 && z > q[1] - 2 && z < q[3] + 2) });
+    const pondMat = makePondMaterial();
+    for (const b of basins) {
+      b.cells = b.cells.filter(([x, z]) => !nearStruct(x, z));
+      if (b.cells.length < 4) continue;
+      const pm = new THREE.Mesh(pondGeometry(b), pondMat);
+      pm.position.y = b.level; pm.renderOrder = 3;
+      pm.userData.noMerge = true; pm.userData.noAuto = true;
+      root.add(pm);
+      waterBodies.ponds.push({ level: b.level, cells: b.cells.length });
+    }
+    waterBodies.tick = (dt) => river.tick(dt);
+  }
+
+  return { root, update, skyEnv, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

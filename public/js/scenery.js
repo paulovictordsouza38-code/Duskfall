@@ -1069,11 +1069,13 @@ export function buildScenery(scene, lib, renderer) {
   railBag.build(mRust, unit, root);
 
   // o ceu acompanha a camera (sem paralaxe); os elevadores de obra sobem e descem sozinhos
+  let updateLightsRef = null;
   function update(camera, dt = 0) {
     sky.position.copy(camera.position);
     for (const c of casaGroups) { const dx = c.x - camera.position.x, dz = c.z - camera.position.z; const v = dx * dx + dz * dz < 110 * 110; if (c.grp.visible !== v) c.grp.visible = v; }
     sun.position.set(camera.position.x - 70, 22, camera.position.z - 210);
     if (dt <= 0) return;
+    if (updateLightsRef) updateLightsRef(dt);
     for (const e of elevators) {
       if (e.wait > 0) { e.wait -= dt; continue; }
       const tgt = e.stops[e.idx + e.dir];
@@ -1095,5 +1097,121 @@ export function buildScenery(scene, lib, renderer) {
 
   buildGround();   // por ultimo: a mascara do ruido precisa de todos os colisores prontos
 
-  return { root, update, skyEnv, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
+  // ---------------------------------------------------------------- G) luzes praticas: janelas acesas, postes e fogueira no meio da vila
+  const practical = { t: 0, winMats: [], fireLight: null, flames: [], fireGlow: null };
+  {
+    const big = colliders.filter((c) => (c.maxX - c.minX) <= 60 && (c.maxZ - c.minZ) <= 60);
+    const blocked = (x, z, m) => big.some((c) => x > c.minX - m && x < c.maxX + m && z > c.minZ - m && z < c.maxZ + m);
+    const glowT = glowTexture();
+    const flat = new THREE.PlaneGeometry(1, 1); flat.rotateX(-Math.PI / 2);
+
+    // ---- janelas: um vidro de luz quente aditivo (da para ver atraves e para passar; sem colisor) em cada vao das casas
+    for (const [hi, cg] of casaGroups.entries()) {
+      const ws = casas.wins.filter((w) => w.h === hi);
+      if (!ws.length) continue;
+      const pos = [];
+      const idx = [];
+      ws.forEach((w, i) => {
+        const ys = w.y0 + 0.05, ye = w.y1 - 0.05;
+        const P = w.ax === 'x' ? [[w.a, ys, w.c], [w.b, ys, w.c], [w.b, ye, w.c], [w.a, ye, w.c]] : [[w.c, ys, w.a], [w.c, ys, w.b], [w.c, ye, w.b], [w.c, ye, w.a]];
+        for (const p of P) pos.push(...p);
+        idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.62, 0.24), transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
+      const mesh = new THREE.Mesh(g, m);
+      mesh.userData.noMerge = true; mesh.userData.noAuto = true; mesh.frustumCulled = true; mesh.renderOrder = 2;
+      cg.grp.add(mesh);
+      practical.winMats.push({ m, ph: hi * 1.7 });
+    }
+
+    // ---- postes de luz: nas ruas, em volta da pista e entre as casas (so onde nao ha nada)
+    const cand = [];
+    for (let x = -60; x <= 60; x += 20) cand.push([x, -80.2]);                 // rua transversal atras dos guindastes
+    for (let x = -60; x <= 60; x += 20) cand.push([x, -155.8]);                // rua do norte
+    for (const x of [-48, -24, 24, 48]) cand.push([x, -102.5]);                // rua entre as fileiras de casas
+    for (const z of [-185, -215, -245, -275]) { cand.push([-12.5, z]); cand.push([12.5, z]); }   // pista
+    cand.push([-66, -110], [60, -110], [-66, -150], [60, -150]);               // cabeceiras das pontes
+    const posts = cand.filter(([x, z]) => !blocked(x, z, 1.2) && Math.abs(x) < 84 && z > -310 && z < -19);
+    const H = 6.2;
+    if (posts.length) {
+      const dummy = new THREE.Object3D();
+      const grp = new THREE.Group(); grp.userData.noAuto = true; grp.userData.noMerge = true;
+      const poleG = new THREE.CylinderGeometry(0.07, 0.11, H, 8); poleG.translate(0, H / 2, 0);
+      const armG = new THREE.BoxGeometry(1.0, 0.09, 0.09); armG.translate(0.5, H, 0);
+      const headG = new THREE.BoxGeometry(0.5, 0.1, 0.3); headG.translate(0.95, H - 0.08, 0);
+      const pole = new THREE.InstancedMesh(poleG, mDark, posts.length);
+      const arm = new THREE.InstancedMesh(armG, mDark, posts.length);
+      const head = new THREE.InstancedMesh(headG, new THREE.MeshBasicMaterial({ color: 0xffe2a8, fog: false, toneMapped: false }), posts.length);
+      const pool = new THREE.InstancedMesh(flat, new THREE.MeshBasicMaterial({ map: glowT, color: 0xffb060, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }), posts.length);
+      const hp = [];
+      posts.forEach(([x, z], i) => {
+        const y = terrainHeight(x, z), face = x > 0 ? Math.PI : 0;           // o braço aponta para o centro do mapa
+        dummy.position.set(x, y, z); dummy.rotation.set(0, face, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+        pole.setMatrixAt(i, dummy.matrix); arm.setMatrixAt(i, dummy.matrix); head.setMatrixAt(i, dummy.matrix);
+        const lx = x + Math.cos(face) * 0.95, lz = z - Math.sin(face) * 0.95;
+        dummy.position.set(lx, terrainHeight(lx, lz) + 0.06, lz); dummy.rotation.set(0, 0, 0); dummy.scale.set(11, 1, 11); dummy.updateMatrix();
+        pool.setMatrixAt(i, dummy.matrix);
+        hp.push(lx, y + H - 0.2, lz);
+        colliders.push(makeCircle(x, z, 0.16, y, y + H));
+      });
+      for (const o of [pole, arm, head, pool]) { o.userData.noAuto = true; o.userData.noMerge = true; o.frustumCulled = false; grp.add(o); }
+      pool.renderOrder = 1;
+      const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3));
+      const halo = new THREE.Points(hg, new THREE.PointsMaterial({ map: glowT, color: 0xffc070, size: 6, sizeAttenuation: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
+      halo.frustumCulled = false; halo.userData.noMerge = true; halo.userData.noAuto = true; grp.add(halo);
+      root.add(grp);
+    }
+
+    // ---- fogueira no meio da vila (rua entre as duas fileiras de casas): pedras, toras, chamas animadas, brasas e luz de fogo de verdade
+    let fx = -36, fz = -102.5;
+    outer: for (let r = 0; r <= 20; r += 2) for (let a = 0; a < 6.28; a += 0.8) {
+      const x = -36 + Math.cos(a) * r, z = -102.5 + Math.sin(a) * r;
+      if (!blocked(x, z, 2.6)) { fx = x; fz = z; break outer; }
+    }
+    const fy = terrainHeight(fx, fz);
+    const fire = new THREE.Group(); fire.position.set(fx, fy, fz); fire.userData.noAuto = true; fire.userData.noMerge = true;
+    const logMat = mWood;
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2, lg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.3, 7), logMat);
+      lg.position.set(Math.cos(a) * 0.28, 0.22, Math.sin(a) * 0.28); lg.rotation.set(Math.sin(a) * 1.05, 0, -Math.cos(a) * 1.05); fire.add(lg);
+    }
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * Math.PI * 2, st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), mStone);
+      st.position.set(Math.cos(a) * 0.85, 0.1, Math.sin(a) * 0.85); st.scale.set(1.2, 0.8, 1); st.rotation.y = a * 3; fire.add(st);
+    }
+    const ember = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ map: glowT, color: 0xff6a20, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
+    ember.scale.set(1.7, 1, 1.7); ember.position.y = 0.06; fire.add(ember);
+    const ground = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ map: glowT, color: 0xff8a40, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
+    ground.scale.set(15, 1, 15); ground.position.y = 0.08; ground.renderOrder = 1; fire.add(ground); practical.fireGlow = ground.material;
+    // chama: lingua de fogo desenhada em canvas, 3 planos cruzados
+    const fc = document.createElement('canvas'); fc.width = 128; fc.height = 256;
+    { const g = fc.getContext('2d'); const gr = g.createLinearGradient(0, 256, 0, 0);
+      gr.addColorStop(0, 'rgba(255,230,120,1)'); gr.addColorStop(0.35, 'rgba(255,150,40,0.95)'); gr.addColorStop(0.75, 'rgba(230,60,10,0.55)'); gr.addColorStop(1, 'rgba(120,20,0,0)');
+      g.fillStyle = gr; g.beginPath(); g.moveTo(64, 0); g.bezierCurveTo(110, 90, 128, 150, 100, 215); g.quadraticCurveTo(64, 262, 28, 215); g.bezierCurveTo(0, 150, 20, 90, 64, 0); g.fill(); }
+    const flameT = new THREE.CanvasTexture(fc); flameT.colorSpace = THREE.SRGBColorSpace;
+    const flameM = new THREE.MeshBasicMaterial({ map: flameT, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
+    for (let i = 0; i < 3; i++) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.8), flameM); f.geometry.translate(0, 0.9, 0);
+      f.position.y = 0.15; f.rotation.y = i * Math.PI / 3; f.renderOrder = 3; fire.add(f); practical.flames.push({ f, ph: i * 2.1 });
+    }
+    const light = new THREE.PointLight(0xff8a3c, 40, 28, 2); light.position.set(0, 1.1, 0); fire.add(light); practical.fireLight = light;
+    root.add(fire);
+    colliders.push(makeCircle(fx, fz, 0.9, fy, fy + 0.6));
+    practical.fire = { x: fx, z: fz };
+  }
+
+  const updateLights = (dt) => {
+    practical.t += dt; const t = practical.t;
+    for (const w of practical.winMats) w.m.opacity = 0.32 + 0.03 * Math.sin(t * 1.3 + w.ph);
+    const fl = 0.86 + 0.09 * Math.sin(t * 13.1) + 0.05 * Math.sin(t * 7.3 + 1.7) + 0.04 * Math.sin(t * 29.0);
+    if (practical.fireLight) practical.fireLight.intensity = 40 * fl;
+    if (practical.fireGlow) practical.fireGlow.opacity = 0.42 + 0.12 * fl;
+    for (const o of practical.flames) { const k = 0.9 + 0.22 * Math.sin(t * 11 + o.ph) + 0.1 * Math.sin(t * 23 + o.ph * 2); o.f.scale.set(1 + 0.12 * Math.sin(t * 9 + o.ph), k, 1); o.f.rotation.z = 0.06 * Math.sin(t * 6 + o.ph); }
+  };
+  updateLightsRef = updateLights;
+
+  return { root, update, skyEnv, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

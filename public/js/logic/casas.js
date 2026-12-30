@@ -30,7 +30,9 @@ export function buildCasas() {
   const colliders = [];
   const loot = [];
   const houses = [];
+  const wins = [];   // janelas (para luz acesa): {h, ax:'x'|'z', a, b, c, y0, y1}
   let cur = 0;   // casa em construcao (cada caixa visual sabe a qual casa pertence)
+  const curHouse = () => cur;
 
   /** caixa solida: visual + colisor */
   function seg(mat, x0, z0, x1, z1, y0, y1, collide = true) {
@@ -45,7 +47,7 @@ export function buildCasas() {
     for (const o of ops.slice().sort((p, q) => p.a - q.a)) {
       seg(mat, cur, zmin, o.a, zmin + T, y0, y0 + h);
       if (o.k === 'd') seg(mat, o.a, zmin, o.b, zmin + T, y0 + DOOR_TOP, y0 + h);
-      else { seg(mat, o.a, zmin, o.b, zmin + T, y0, y0 + SILL); seg(mat, o.a, zmin, o.b, zmin + T, y0 + WIN_TOP, y0 + h); }
+      else { seg(mat, o.a, zmin, o.b, zmin + T, y0, y0 + SILL); seg(mat, o.a, zmin, o.b, zmin + T, y0 + WIN_TOP, y0 + h); wins.push({ h: curHouse(), ax: 'x', a: o.a, b: o.b, c: zmin + T / 2, y0: y0 + SILL, y1: y0 + WIN_TOP }); }
       cur = o.b;
     }
     seg(mat, cur, zmin, xb, zmin + T, y0, y0 + h);
@@ -56,7 +58,7 @@ export function buildCasas() {
     for (const o of ops.slice().sort((p, q) => p.a - q.a)) {
       seg(mat, xmin, cur, xmin + T, o.a, y0, y0 + h);
       if (o.k === 'd') seg(mat, xmin, o.a, xmin + T, o.b, y0 + DOOR_TOP, y0 + h);
-      else { seg(mat, xmin, o.a, xmin + T, o.b, y0, y0 + SILL); seg(mat, xmin, o.a, xmin + T, o.b, y0 + WIN_TOP, y0 + h); }
+      else { seg(mat, xmin, o.a, xmin + T, o.b, y0, y0 + SILL); seg(mat, xmin, o.a, xmin + T, o.b, y0 + WIN_TOP, y0 + h); wins.push({ h: curHouse(), ax: 'z', a: o.a, b: o.b, c: xmin + T / 2, y0: y0 + SILL, y1: y0 + WIN_TOP }); }
       cur = o.b;
     }
     seg(mat, xmin, cur, xmin + T, zb, y0, y0 + h);
@@ -168,5 +170,5 @@ export function buildCasas() {
   rowA.forEach((x, i) => { house(x, -93, i % 3 === 1 ? 1 : 2, i % 2 ? -1 : 1, i % 2 === 0, 7100 + n++); });
   rowB.forEach((x, i) => { house(x, -112, i % 3 === 2 ? 1 : 2, 1, i % 2 === 1, 7100 + n++); });
 
-  return { boxes, colliders, loot, houses };
+  return { boxes, colliders, loot, houses, wins };
 }

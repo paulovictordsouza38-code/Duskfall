@@ -2225,7 +2225,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v36';
+    if (el) el.textContent = fps + ' fps · v37';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

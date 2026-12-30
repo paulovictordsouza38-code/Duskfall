@@ -1,0 +1,136 @@
+// Agua: um RIO/lago com reflexo planar de verdade (espelho) e poças/lagos nas crateras com reflexo do ceu.
+// Reflexo planar: a cena e desenhada de novo por uma camera "espelhada" no nivel da agua (so quando a agua esta a vista).
+import * as THREE from 'three';
+
+const VERT = `
+  uniform mat4 textureMatrix;
+  varying vec4 vProj;
+  varying vec3 vWorld;
+  void main() {
+    vec4 w = modelMatrix * vec4( position, 1.0 );
+    vWorld = w.xyz;
+    vProj = textureMatrix * w;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }`;
+const FRAG = `
+  #include <common>
+  uniform sampler2D tReflect;
+  uniform float uTime;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunCol;
+  uniform vec3 uDeep;
+  uniform float uMirror;
+  varying vec4 vProj;
+  varying vec3 vWorld;
+  vec2 ripple( vec2 p, float t ) {
+    vec2 a = vec2( sin( p.x * 0.9 + t * 1.7 + sin( p.y * 0.7 ) * 1.3 ), cos( p.y * 1.1 - t * 1.1 + p.x * 0.3 ) ) * 0.5;
+    vec2 b = vec2( sin( p.x * 2.3 - t * 2.1 + p.y * 0.8 ), cos( p.y * 2.7 + t * 1.8 - p.x * 0.5 ) ) * 0.25;
+    vec2 c = vec2( sin( p.x * 5.1 + t * 3.0 ), cos( p.y * 4.6 - t * 2.6 ) ) * 0.1;
+    return a + b + c;
+  }
+  void main() {
+    vec2 r = ripple( vWorld.xz, uTime );
+    vec3 V = normalize( cameraPosition - vWorld );
+    float k = 1.0 / max( vProj.w, 0.001 );
+    vec2 uv = vProj.xy * k + r * 0.011;
+    vec3 refl = texture2D( tReflect, uv ).rgb;
+    float fres = pow( 1.0 - clamp( V.y, 0.0, 1.0 ), 3.0 );
+    float m = mix( uMirror, 1.0, fres );
+    vec3 col = mix( uDeep, refl, m );
+    vec3 n = normalize( vec3( r.x * 0.12, 1.0, r.y * 0.12 ) );
+    vec3 Hh = normalize( V + uSunDir );
+    col += uSunCol * pow( max( dot( n, Hh ), 0.0 ), 260.0 ) * 2.5;
+    gl_FragColor = vec4( col, 1.0 );
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+export class PlanarWater {
+  /** box = {x0,x1,z0,z1}; level = altura (y) da superficie */
+  constructor({ x0, x1, z0, z1, level, sunDir, mirror = 0.8 }) {
+    this.level = level;
+    this.box = new THREE.Box3(new THREE.Vector3(x0, level - 1, z0), new THREE.Vector3(x1, level + 14, z1));
+    this.rt = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType, samples: 0 });
+    this.rt.texture.generateMipmaps = false;
+    this.rt.texture.minFilter = THREE.LinearFilter;
+    this.textureMatrix = new THREE.Matrix4();
+    this.vcam = new THREE.PerspectiveCamera();
+    this.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -level);
+    this.frustum = new THREE.Frustum();
+    this._m = new THREE.Matrix4();
+    this._tick = 0;
+    this.uniforms = {
+      tReflect: { value: this.rt.texture }, textureMatrix: { value: this.textureMatrix }, uTime: { value: 0 },
+      uSunDir: { value: sunDir.clone().normalize() }, uSunCol: { value: new THREE.Color(1.0, 0.72, 0.4) },
+      uDeep: { value: new THREE.Color(0.012, 0.05, 0.06) }, uMirror: { value: mirror },
+    };
+    const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, 1, 1); g.rotateX(-Math.PI / 2);
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: this.uniforms }));
+    this.mesh.position.set((x0 + x1) / 2, level, (z0 + z1) / 2);
+    this.mesh.userData.noMerge = true; this.mesh.userData.noAuto = true; this.mesh.userData.dynamic = true;
+    this.mesh.frustumCulled = true; this.mesh.renderOrder = 4;
+  }
+
+  tick(dt) { this.uniforms.uTime.value += dt; }
+
+  /** desenha o reflexo (se a agua estiver a vista). Devolve true se desenhou. */
+  render(renderer, scene, camera, everyN = 2) {
+    camera.updateMatrixWorld();
+    this._m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this._m);
+    this.mesh.visible = this.frustum.intersectsBox(this.box) && camera.position.distanceTo(this.mesh.position) < 220;
+    if (!this.mesh.visible) return false;
+    if ((this._tick++ % everyN) !== 0) return false;
+    // resolucao do reflexo: metade da tela, no maximo 640 de largura
+    const sz = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const w = Math.max(128, Math.min(640, Math.round(sz.x * 0.5))), h = Math.max(96, Math.round(w * sz.y / sz.x));
+    if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
+    // camera espelhada: posicao e direcao refletidas no plano y = level
+    const c = camera, v = this.vcam, L = this.level;
+    const dir = new THREE.Vector3(); c.getWorldDirection(dir);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion()));
+    v.position.set(c.position.x, 2 * L - c.position.y, c.position.z);
+    v.up.set(up.x, -up.y, up.z);
+    v.lookAt(v.position.x + dir.x, v.position.y - dir.y, v.position.z + dir.z);
+    v.near = c.near; v.far = Math.min(c.far, 450); v.fov = c.fov; v.aspect = c.aspect;
+    v.updateProjectionMatrix(); v.updateMatrixWorld();
+    this.textureMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    this.textureMatrix.multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
+    // desenha sem a propria agua e cortando o que esta abaixo do nivel
+    const prevRT = renderer.getRenderTarget(), prevClip = renderer.clippingPlanes, prevAuto = renderer.shadowMap.autoUpdate;
+    this.mesh.visible = false;
+    renderer.clippingPlanes = [this.plane];
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(this.rt);
+    renderer.clear();
+    renderer.render(scene, v);
+    renderer.setRenderTarget(prevRT);
+    renderer.clippingPlanes = prevClip;
+    renderer.shadowMap.autoUpdate = prevAuto;
+    this.mesh.visible = true;
+    return true;
+  }
+}
+
+/** lago/poca em cratera: superficie escura e polida, reflete o ceu (ambiente) e o brilho do sol; sem desenho extra da cena */
+export function makePondMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: 0x0d1d22, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.86, fog: false, envMapIntensity: 1.6 });
+  m.emissive = new THREE.Color(0x0a1c22); m.emissiveIntensity = 0.5;
+  m.depthWrite = false;
+  return m;
+}
+
+/** malha de quadradinhos (celulas de um lago) em y = level */
+export function pondGeometry(basin) {
+  const P = [], I = [], h = basin.cell * 0.75;
+  basin.cells.forEach(([x, z], i) => {
+    P.push(x - h, 0, z - h, x + h, 0, z - h, x + h, 0, z + h, x - h, 0, z + h);
+    const b = i * 4; I.push(b, b + 2, b + 1, b, b + 3, b + 2);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  const N = new Float32Array(P.length); for (let i = 1; i < N.length; i += 3) N[i] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  g.setIndex(I);
+  return g;
+}

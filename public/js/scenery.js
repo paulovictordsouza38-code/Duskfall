@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { makeBox, makeCircle, setTerrain } from './logic/collision.js';
 import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN } from './logic/terrain.js';
-import { buildRegiao } from './logic/regiao.js';
+import { buildRegiao, FLAT_ZONES, RAVINA } from './logic/regiao.js';
 import { buildCasas } from './logic/casas.js';
 
 function rng(seed) {
@@ -1204,8 +1204,9 @@ export function buildScenery(scene, lib, renderer) {
     practical.fire = { x: fx, z: fz };
   }
 
+  const treeWind = { value: 0 };
   const updateLights = (dt) => {
-    practical.t += dt; const t = practical.t;
+    practical.t += dt; const t = practical.t; treeWind.value = t;
     for (const w of practical.winMats) w.m.opacity = 0.32 + 0.03 * Math.sin(t * 1.3 + w.ph);
     const fl = 0.86 + 0.09 * Math.sin(t * 13.1) + 0.05 * Math.sin(t * 7.3 + 1.7) + 0.04 * Math.sin(t * 29.0);
     if (practical.fireLight) practical.fireLight.intensity = 40 * fl;
@@ -1213,6 +1214,100 @@ export function buildScenery(scene, lib, renderer) {
     for (const o of practical.flames) { const k = 0.9 + 0.22 * Math.sin(t * 11 + o.ph) + 0.1 * Math.sin(t * 23 + o.ph * 2); o.f.scale.set(1 + 0.12 * Math.sin(t * 9 + o.ph), k, 1); o.f.rotation.z = 0.06 * Math.sin(t * 6 + o.ph); }
   };
   updateLightsRef = updateLights;
+
+  // ---------------------------------------------------------------- H) arvores low poly feitas em codigo (pinheiros e folhosas), instanciadas, com vento
+  {
+    const jr = rng(9091);
+    // junta geometrias em uma so (sem indice => facetas chapadas, visual low poly), com cor por vertice: escurece embaixo, varia por face
+    const flatMerge = (parts, jitter) => {
+      const P = [], N = [], U = [], C = [];
+      for (const { g, col, dark } of parts) {
+        const ng = g.index ? g.toNonIndexed() : g, pa = ng.attributes.position, ua = ng.attributes.uv;
+        const tri = pa.count / 3;
+        for (let f = 0; f < tri; f++) {
+          const tint = 0.82 + jr() * 0.36;
+          for (let v = 0; v < 3; v++) {
+            const k = f * 3 + v; P.push(pa.getX(k), pa.getY(k), pa.getZ(k)); U.push(ua.getX(k), ua.getY(k));
+            const sh = dark === undefined ? 1 : Math.min(1, 0.55 + pa.getY(k) * 0.14);
+            C.push(col[0] * tint * sh, col[1] * tint * sh, col[2] * tint * sh);
+          }
+        }
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      out.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      out.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+      out.computeVertexNormals();
+      return out;
+    };
+    const wobble = (g, amt) => { const p = g.attributes.position; const m = new Map(); for (let i = 0; i < p.count; i++) { const key = p.getX(i).toFixed(3) + p.getY(i).toFixed(3) + p.getZ(i).toFixed(3); if (!m.has(key)) m.set(key, [(jr() - 0.5) * amt, (jr() - 0.5) * amt, (jr() - 0.5) * amt]); const d = m.get(key); p.setXYZ(i, p.getX(i) + d[0], p.getY(i) + d[1], p.getZ(i) + d[2]); } return g; };
+    const at = (g, x, y, z, sx = 1, sy = 1, sz = 1) => { g.scale(sx, sy, sz); g.translate(x, y, z); return g; };
+
+    // trincos de cada especie
+    const trunkB = () => { const g = new THREE.CylinderGeometry(0.15, 0.27, 2.7, 6, 1); g.translate(0, 1.35, 0); return g; };
+    const trunkP = () => { const g = new THREE.CylinderGeometry(0.1, 0.22, 4.2, 6, 1); g.translate(0, 2.1, 0); return g; };
+    const trunkGeoB = flatMerge([{ g: trunkB(), col: [1, 1, 1] }]);
+    const trunkGeoP = flatMerge([{ g: trunkP(), col: [1, 1, 1] }]);
+    const crownB = flatMerge([
+      { g: wobble(at(new THREE.IcosahedronGeometry(1, 1), 0, 3.5, 0, 1.9, 1.5, 1.9), 0.35), col: [0.42, 0.62, 0.26], dark: 1 },
+      { g: wobble(at(new THREE.IcosahedronGeometry(1, 1), 1.0, 3.0, 0.4, 1.3, 1.1, 1.3), 0.3), col: [0.46, 0.64, 0.24], dark: 1 },
+      { g: wobble(at(new THREE.IcosahedronGeometry(1, 1), -0.9, 3.1, -0.5, 1.4, 1.15, 1.4), 0.3), col: [0.38, 0.58, 0.28], dark: 1 },
+      { g: wobble(at(new THREE.IcosahedronGeometry(1, 1), 0.1, 4.4, -0.2, 1.1, 0.9, 1.1), 0.3), col: [0.5, 0.68, 0.28], dark: 1 },
+    ]);
+    const cone = (r, h, y) => { const g = new THREE.ConeGeometry(r, h, 7, 1); g.translate(0, y + h / 2, 0); return wobble(g, 0.18); };
+    const crownP = flatMerge([
+      { g: cone(1.9, 2.0, 1.7), col: [0.20, 0.42, 0.26], dark: 1 }, { g: cone(1.55, 1.8, 2.8), col: [0.22, 0.45, 0.27], dark: 1 },
+      { g: cone(1.2, 1.6, 3.8), col: [0.24, 0.48, 0.28], dark: 1 }, { g: cone(0.8, 1.4, 4.7), col: [0.27, 0.52, 0.30], dark: 1 },
+    ]);
+
+    const barkSet = lib.bark(), leafSet = lib.leaves();
+    const barkT = tiled(barkSet, 1, 2), leafT = tiled(leafSet, 2);
+    const mBark = mat(0xffffff, barkT.map, 0.1, 0.3, 0.95, 0, barkT.normalMap, 1.1);
+    const mLeaf = mat(0xffffff, leafT.map, 0.18, 0.42, 0.85, 0, leafT.normalMap, 0.8);
+    mLeaf.vertexColors = true; mLeaf.side = THREE.DoubleSide;
+    const trunkMat = mBark.clone(); trunkMat.vertexColors = true;
+    // vento: as copas balancam (mais forte no alto da copa, fase pela posicao da arvore)
+    mLeaf.onBeforeCompile = (sh) => {
+      sh.uniforms.uWind = treeWind;
+      sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n#ifdef USE_INSTANCING\n float ph = instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.23;\n#else\n float ph = 0.0;\n#endif\n float amp = 0.02 * max(position.y - 1.5, 0.0);\n transformed.x += sin(uWind * 1.7 + ph + position.y * 0.6) * amp;\n transformed.z += sin(uWind * 1.3 + ph * 1.3 + position.y * 0.5) * amp * 0.8;');
+    };
+
+    // posicoes: campo aberto (longe de construcoes, ruas, pista e ravina), espacadas, em terreno pouco inclinado
+    const treeMask = buildNoiseMask(colliders);
+    const inFlat = (x, z) => FLAT_ZONES.some((q) => x > q[0] - 6 && x < q[2] + 6 && z > q[1] - 6 && z < q[3] + 6);
+    const list = [];
+    const near = (x, z, d) => list.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < d * d);
+    for (let k = 0; k < 6000 && list.length < 150; k++) {
+      const x = -82 + jr() * 164, z = -308 + jr() * 288;
+      if (treeMask(x, z) < 0.95 || inFlat(x, z) || (z < RAVINA.z0 + 8 && z > RAVINA.z1 - 8) || near(x, z, 7.5)) continue;
+      const y = terrainHeight(x, z), sl = Math.hypot(terrainHeight(x + 1.5, z) - y, terrainHeight(x, z + 1.5) - y);
+      if (sl > 0.45) continue;
+      list.push({ x, y, z, pine: jr() < (z < -160 ? 0.7 : 0.35), far: false });
+    }
+    for (let k = 0; k < 170; k++) {                       // floresta distante, fora da area jogavel (so visual, sem colisao)
+      const side = jr();
+      let x, z;
+      if (side < 0.7) { x = (jr() < 0.5 ? -1 : 1) * (92 + jr() * 70); z = -330 + jr() * 320; } else { x = -150 + jr() * 300; z = -318 - jr() * 50; }
+      if (Math.abs(x) <= 90 && z > -318) continue;
+      list.push({ x, y: 0, z, pine: jr() < 0.6, far: true });
+    }
+    const make = (pine) => {
+      const items = list.filter((q) => q.pine === pine);
+      const tr = new THREE.InstancedMesh(pine ? trunkGeoP : trunkGeoB, trunkMat, items.length);
+      const cr = new THREE.InstancedMesh(pine ? crownP : crownB, mLeaf, items.length);
+      const d = new THREE.Object3D(), col = new THREE.Color();
+      items.forEach((q, i) => {
+        const sc = (q.far ? 1.3 : 0.8) + jr() * 0.7;
+        d.position.set(q.x, q.y - 0.05, q.z); d.rotation.set(0, jr() * 6.28, 0); d.scale.set(sc, sc * (0.9 + jr() * 0.3), sc); d.updateMatrix();
+        tr.setMatrixAt(i, d.matrix); cr.setMatrixAt(i, d.matrix);
+        col.setHSL(0.27 + (jr() - 0.5) * 0.06, 0.15 * jr(), 0.9 + jr() * 0.1); cr.setColorAt(i, col);
+        if (!q.far && list.filter((o) => !o.far).indexOf(q) < 90) colliders.push(makeCircle(q.x, q.z, 0.4 * sc, q.y, q.y + 7));
+      });
+      for (const o of [tr, cr]) { o.userData.noAuto = true; o.userData.noMerge = true; o.frustumCulled = false; root.add(o); }
+    };
+    make(false); make(true);
+  }
 
   return { root, update, skyEnv, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

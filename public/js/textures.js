@@ -649,6 +649,44 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
     });
   }
 
+  // ---------------- casca de arvore: sulcos verticais irregulares ----------------
+  function bark() {
+    return once('bark', () => {
+      const n = size, warp = fbm(n, 71, 3, 4, 0.55), fine = fbm(n, 72, 40, 3, 0.5), tone = fbm(n, 73, 5, 3, 0.5);
+      const hgt = new Float32Array(n * n), ridge = new Float32Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const i = y * n + x, u = x / n + (warp[i] - 0.5) * 0.18;
+        const r = Math.abs(Math.sin(u * Math.PI * 2 * 9 + Math.sin(y / n * Math.PI * 2 * 2 + u * 6) * 0.9));
+        ridge[i] = r; hgt[i] = r * 0.75 + fine[i] * 0.25;
+      }
+      return build(n, () => hgt,
+        (x, y, i, h, o) => { const v = 0.20 + ridge[i] * 0.16 + (fine[i] - 0.5) * 0.1 + (tone[i] - 0.5) * 0.06; o[0] = v * 1.12; o[1] = v * 0.86; o[2] = v * 0.68; },
+        (x, y, i) => 0.92 + (fine[i] - 0.5) * 0.1, 3.0);
+    });
+  }
+
+  // ---------------- folhagem: montes de folhas sobrepostas ----------------
+  function leaves() {
+    return once('leaves', () => {
+      const n = size, rand = mulberry32(81), fine = fbm(n, 82, 24, 3, 0.5), tone = fbm(n, 83, 4, 3, 0.55);
+      const hgt = new Float32Array(n * n), tint = new Float32Array(n * n);
+      for (let k = 0; k < 520; k++) {                                   // folhas: elipses com nervura, em varias camadas
+        const cx = rand() * n, cy = rand() * n, rx = n * (0.012 + rand() * 0.02), ry = rx * (1.6 + rand()), ang = rand() * Math.PI, hv = 0.2 + rand() * 0.8, tv = rand();
+        const ca = Math.cos(ang), sa = Math.sin(ang), R = Math.ceil(ry) + 1;
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+          const lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca, d = (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry);
+          if (d > 1) continue;
+          const x = (Math.round(cx + dx) % n + n) % n, y = (Math.round(cy + dy) % n + n) % n, i = y * n + x;
+          const v = hv * (1 - d * 0.5) - Math.abs(lx) / rx * 0.04;
+          if (v >= hgt[i]) { hgt[i] = v; tint[i] = tv; }
+        }
+      }
+      return build(n, () => hgt,
+        (x, y, i, h, o) => { const v = 0.18 + hgt[i] * 0.30 + (fine[i] - 0.5) * 0.06; const w = tint[i] + (tone[i] - 0.5) * 0.5; o[0] = v * (0.55 + w * 0.35); o[1] = v * (1.15 + w * 0.2); o[2] = v * 0.42; },
+        (x, y, i) => 0.78 + (fine[i] - 0.5) * 0.1, 3.4);
+    });
+  }
+
   // ---------------- asfalto molhado: poças espelhadas, pista umida brilhante, remendos secos (mapa de rugosidade) ----------------
   function asphaltWet() {
     return once('asphaltWet', () => {
@@ -674,6 +712,7 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
   return {
     concrete, metalPanel, fabric, molle, rubber, crate, stripes, backstop,
     asphaltWet, groundRough,
+    bark, leaves,
     stone, wood, roofTile, silhouettePaper, steelPlate, textTexture, bulletHole, flashTexture,
   };
 }

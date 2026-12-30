@@ -1230,6 +1230,7 @@ export function buildScenery(scene, lib, renderer) {
   }
 
   const leafSSS = { value: 0 };
+  let treeListRef = [];
   const waterBodies = { river: null, ponds: [], tick: () => {} };
   const treeWind = { value: 0 };
   const updateLights = (dt) => {
@@ -1329,6 +1330,7 @@ export function buildScenery(scene, lib, renderer) {
       if (Math.abs(x) <= 90 && z > -318) continue;
       list.push({ x, y: 0, z, pine: jr() < 0.6, far: true });
     }
+    treeListRef = list.filter((q) => !q.far);
     const make = (pine) => {
       const items = list.filter((q) => q.pine === pine);
       const tr = new THREE.InstancedMesh(pine ? trunkGeoP : trunkGeoB, trunkMat, items.length);
@@ -1388,5 +1390,5 @@ export function buildScenery(scene, lib, renderer) {
     waterBodies.tick = (dt) => river.tick(dt);
   }
 
-  return { root, update, skyEnv, leafSSS, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
+  return { root, update, skyEnv, leafSSS, trees: treeListRef, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

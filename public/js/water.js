@@ -147,8 +147,8 @@ export class PlanarWater {
 
 /** lago/poca em cratera: superficie escura e polida, reflete o ceu (ambiente) e o brilho do sol; sem desenho extra da cena */
 export function makePondMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: 0x0d1d22, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.86, fog: false, envMapIntensity: 1.6 });
-  m.emissive = new THREE.Color(0x0a1c22); m.emissiveIntensity = 0.5;
+  const m = new THREE.MeshStandardMaterial({ color: 0x06141a, roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.9, fog: false, envMapIntensity: 0.75 });
+  m.emissive = new THREE.Color(0x0b2a30); m.emissiveIntensity = 0.55;
   m.depthWrite = false;
   return m;
 }

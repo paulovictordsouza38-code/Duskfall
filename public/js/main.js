@@ -10,6 +10,7 @@ import { GUN_BUILDERS } from './guns.js';
 import { createPickups } from './pickups.js';
 import { createIcons } from './icons.js';
 import { Effects } from './effects.js';
+import { Ambient } from './ambient.js';
 import { GameAudio } from './audio.js';
 import { Input } from './input.js';
 import { HudLayout } from './hudlayout.js';
@@ -211,6 +212,7 @@ function applyQuality(name, keepLeve) {
   fx.setLite(leve);
   try { explosives.smokeCount = leve ? 14 : 24; } catch (e) { /* ainda nao criado */ }
   if (character.skin) character.skin.setShadows(sh > 0);
+  ambient.setLevel(leve ? 0 : name === 'baixa' ? 1 : 2);
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   resize();
   try { localStorage.setItem('sala_quality', name); localStorage.setItem('sala_leve', leve ? '1' : '0'); } catch (e) { /* ignora */ }
@@ -281,6 +283,8 @@ const pickups = createPickups(scene, lib, world.colliders);
 }
 const stats = new Stats();
 const fx = new Effects(scene, lib);
+const ambient = new Ambient(scene);   // poeira da corrida, folhas caindo, vaga-lumes e passaros
+const ambScale = () => renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
 const audio = new GameAudio();
 const input = new Input(canvas, {
   joystick: $('joystick'), joyKnob: $('joyKnob'), lookZone: $('lookZone'),
@@ -2050,6 +2054,7 @@ function update(dt) {
   // ---- mundo e efeitos
   world.update(dt, state.time);
   fx.update(dt);
+  ambient.update(dt, { px: player.x, py: player.y, pz: player.z, vx: player.vx, vz: player.vz, speed: Math.hypot(player.vx, player.vz), grounded: state.grounded && !drop.phase, od: state.outdoor, started: true, scalePx: ambScale(), trees: scenery.trees });
   heli.update(dt);
   {
     let rv = 0;
@@ -2269,7 +2274,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v43';
+    if (el) el.textContent = fps + ' fps · v44';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

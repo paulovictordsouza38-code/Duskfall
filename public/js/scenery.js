@@ -1229,6 +1229,7 @@ export function buildScenery(scene, lib, renderer) {
     practical.fire = { x: fx, z: fz };
   }
 
+  const leafSSS = { value: 0 };
   const waterBodies = { river: null, ponds: [], tick: () => {} };
   const treeWind = { value: 0 };
   const updateLights = (dt) => {
@@ -1294,7 +1295,17 @@ export function buildScenery(scene, lib, renderer) {
     const trunkMat = mBark.clone(); trunkMat.vertexColors = true;
     // vento: as copas balancam (mais forte no alto da copa, fase pela posicao da arvore)
     mLeaf.onBeforeCompile = (sh) => {
-      sh.uniforms.uWind = treeWind;
+      sh.uniforms.uWind = treeWind; sh.uniforms.uSSS = leafSSS; sh.uniforms.uSunW = { value: new THREE.Vector3(-40, 70, -30).normalize() };
+      // dispersao de luz na folha (subsurface): o sol atravessa a folha e ela "acende" amarelo-esverdeada quando o sol esta atras dela
+      sh.fragmentShader = 'uniform float uSSS;\nuniform vec3 uSunW;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          vec3 Lv = normalize( ( viewMatrix * vec4( uSunW, 0.0 ) ).xyz );
+          vec3 Vc = normalize( vViewPosition );
+          float back = clamp( -dot( Vc, Lv ), 0.0, 1.0 );
+          float glow = pow( back, 2.2 );
+          float through = clamp( dot( -normal, Lv ), 0.0, 1.0 );
+          totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.15, 1.0, 0.3 ) * ( glow * 2.2 + through * 0.7 ) * uSSS;
+        }`);
       sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>',
         '#include <begin_vertex>\n#ifdef USE_INSTANCING\n float ph = instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.23;\n#else\n float ph = 0.0;\n#endif\n float amp = 0.02 * max(position.y - 1.5, 0.0);\n transformed.x += sin(uWind * 1.7 + ph + position.y * 0.6) * amp;\n transformed.z += sin(uWind * 1.3 + ph * 1.3 + position.y * 0.5) * amp * 0.8;');
     };
@@ -1377,5 +1388,5 @@ export function buildScenery(scene, lib, renderer) {
     waterBodies.tick = (dt) => river.tick(dt);
   }
 
-  return { root, update, skyEnv, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
+  return { root, update, skyEnv, leafSSS, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

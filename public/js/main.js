@@ -2033,6 +2033,7 @@ function update(dt) {
   state.outdoor += (outside - state.outdoor) * Math.min(1, 3 * dt);
   const od = state.outdoor;
   sun.intensity = 3.2 * od;
+  scenery.leafSSS.value = od;   // folhas translucidas so com sol
   const ssx = Math.round(player.x * 2) / 2, ssz = Math.round(player.z * 2) / 2;   // alinhado a uma grade: a sombra nao "pisca" quando voce anda
   sun.position.set(ssx - 40, player.y + 70, ssz - 30);
   sun.target.position.set(ssx, player.y, ssz);
@@ -2156,7 +2157,7 @@ function lobbyScene(dt) {
   // sol quente de por do sol tambem no lobby
   state.outdoor += (1 - state.outdoor) * Math.min(1, 3 * dt);
   const od = state.outdoor;
-  sun.intensity = 3.2 * od; skyFill.intensity = 0.9 * od; keyLight.intensity = 0.55 + 0.5 * od; applyEnv(od);
+  sun.intensity = 3.2 * od; skyFill.intensity = 0.9 * od; keyLight.intensity = 0.55 + 0.5 * od; applyEnv(od); scenery.leafSSS.value = od;
   sun.position.set(player.x - 30, 40, player.z - 30);
   sun.target.position.set(player.x, 0, player.z);
   const ang = player.hipsYaw + lobbyYaw + (lobbyTouched ? 0 : Math.sin(state.time * 0.35) * 0.55);   // vai e volta; depois de arrastar, fica onde voce deixou
@@ -2268,7 +2269,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v42';
+    if (el) el.textContent = fps + ' fps · v43';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

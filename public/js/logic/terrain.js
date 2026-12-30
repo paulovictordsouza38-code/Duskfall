@@ -101,8 +101,21 @@ function flatMask(x, z) {
   return m;
 }
 
+// ---------------------------------------------------------------- mundo aberto: fora da arena o terreno continua (colinas -> serras), mesma funcao para tudo
+export const WORLD = { x0: -950, x1: 950, z0: -1115, z1: 785, cell: 10 };
+const rectDist = (x, z, a, b, c, d) => Math.hypot(Math.max(a - x, 0, x - b), Math.max(c - z, 0, z - d));
+function outerHeight(x, z) {
+  const d = Math.min(rectDist(x, z, -86, 86, -312, -17), rectDist(x, z, -11, 11, -20, 17));     // distancia da arena / da sala de tiro
+  const k = smooth(d / 50) * (1 - smooth((d - 300) / 200));                                      // 0 colado na arena, cheio ao longe, some nas bordas do mundo
+  let h = 0;
+  if (k > 0) h += Math.max(-2, fbm(x * 0.012 + 21.7, z * 0.012 - 4.2, 4) * 16 + 3) * k + noiseHeight(x, z) * k;
+  h += mountainHeight(x, z);
+  const rz = (z - RAVINE.z0) / (RAVINE.z1 - RAVINE.z0);                                          // a ravina continua para fora e vai secando
+  if (rz > 0 && rz < 1 && Math.abs(x) < 260) h -= RAVINE.depth * 0.5 * (1 - Math.cos(2 * Math.PI * rz)) * (1 - smooth((Math.abs(x) - 100) / 140));
+  return h;
+}
 export function terrainHeight(x, z) {
-  if (x < -86 || x > 86 || z > -17 || z < -312) return 0;
+  if (x < -86 || x > 86 || z > -17 || z < -312) return outerHeight(x, z);
   let h = 0;
   for (const [cx, cz, r, hh] of HILLS) {
     const dx = x - cx, dz = z - cz;
@@ -182,11 +195,11 @@ export function makeTerrainSurface(x0, x1, z0, z1, cell) {
 
 
 // ---------------------------------------------------------------- montanhas ao fundo (so visual, fora da area jogavel)
-export const MOUNTAIN = { cx: 0, cz: -165, r0: 195, r1: 410 };
+export const MOUNTAIN = { cx: 0, cz: -165, r0: 195, r1: 900 };
 /** altura da cordilheira em (x, z): cristas "ridged" com envelope: baixa perto do mapa, alta no meio do anel, desce na borda do chao */
 export function mountainHeight(x, z) {
   const r = Math.hypot(x - MOUNTAIN.cx, z - MOUNTAIN.cz);
-  const env = smooth((r - MOUNTAIN.r0) / 90) * (1 - smooth((r - 360) / 50));
+  const env = smooth((r - MOUNTAIN.r0) / 90) * (1 - smooth((r - 840) / 60));
   if (env <= 0) return 0;
   const big = 1 - Math.abs(fbm(x * 0.0065 + 3.3, z * 0.0065 - 8.1, 4));       // cristas
   const ang = Math.atan2(z - MOUNTAIN.cz, x - MOUNTAIN.cx);

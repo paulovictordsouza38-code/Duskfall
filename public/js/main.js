@@ -45,19 +45,9 @@ const adsFov = (zoom) => (2 * Math.atan(Math.tan((ADS_BASE_FOV * Math.PI) / 360)
 const TP_FOV = 66;
 
 // ------------------------------------------------------------------ qualidade
-const QUALITY = {
-  baixa: { pixel: 0.9, shadows: 0, shadowSize: 512, tex: 256, lights: 1 },
-  media: { pixel: 1, shadows: 1, shadowSize: 1024, tex: 512, lights: 2 },
-  alta: { pixel: 1.25, shadows: 2, shadowSize: 1024, tex: 512, lights: 3 },
-};
-function detectQuality() {
-  try { const s = localStorage.getItem('sala_quality'); if (s && QUALITY[s]) return s; } catch (e) { /* sem storage */ }
-  const mobile = matchMedia('(pointer: coarse)').matches;
-  return mobile ? 'baixa' : 'media';
-}
-let qualityName = detectQuality();
-let askedLite = false;
-let resScale = 1, resScaleCap = 1, adaptT = 0, lowFps = 0;        // resolucao dinamica: cai sozinha quando o fps cai e volta quando sobra folga
+const MOBILE_GPU = matchMedia('(pointer: coarse)').matches;
+const Q = { pixel: MOBILE_GPU ? 1.0 : 1.25, shadows: 2, shadowSize: 1024, tex: 512, lights: 3 };   // qualidade unica (a mais alta); a resolucao dinamica cuida do fps
+let resScale = 1, resScaleCap = 1, adaptT = 0;        // resolucao dinamica: cai sozinha quando o fps cai e volta quando sobra folga
 
 // ------------------------------------------------------------------ renderizador
 const canvas = $('game');
@@ -67,7 +57,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
 let dof = null;
-try { dof = new DepthOfField(renderer, { samples: COARSE ? 0 : 4 }); } catch (e) { dof = null; }
+try { dof = new DepthOfField(renderer, { samples: COARSE ? 0 : 4, taps: COARSE ? 10 : 16 }); } catch (e) { dof = null; }
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;   // PCF com raio: da para variar a maciez por pixel (abaixo)
 // oclusao de ambiente (cantinhos escuros): o pe de paredes e objetos, perto do chao, escurece; chao e tetos (normal vertical) ficam de fora
@@ -98,7 +88,7 @@ scene.fog = new THREE.Fog(0xbcd9f2, 60, 320);   // dia de sol, ceu azul
 const camera = new THREE.PerspectiveCamera(TP_FOV, 1, 0.03, 700);
 scene.add(camera);
 
-const lib = createTextureLib(renderer, { size: QUALITY[qualityName].tex });
+const lib = createTextureLib(renderer, { size: Q.tex });
 const roomEnv = buildEnvironment(renderer);
 scene.environment = roomEnv;
 scene.environmentIntensity = 0.45;
@@ -194,42 +184,22 @@ try {
   console.info('cenario: malhas', mr.before, '->', mr.after);
 } catch (err) { console.warn('fusao do cenario ignorada:', err); }
 
-// MODO LEVE: so liga quando voce escolhe qualidade Baixa, quando liga o botao nas configuracoes ou quando aceita a pergunta. Nunca sozinho.
-let leve = false;
-try { const sv = localStorage.getItem('sala_leve'); leve = sv === null ? qualityName === 'baixa' : sv === '1'; } catch (e) { /* sem storage */ }
-function pixelNow() { const q = QUALITY[qualityName]; return Math.min(devicePixelRatio || 1, q.pixel * (leve ? 0.85 : 1)) * resScale; }
-function showLeve() {
-  const b = document.getElementById('btnLeve');
-  if (b) b.textContent = leve ? 'Modo leve: ligado' : 'Modo leve: desligado';
-}
-function applyQuality(name, keepLeve) {
-  qualityName = name;
-  if (!keepLeve) leve = name === 'baixa';                 // Baixa liga o modo leve; Media e Alta desligam
-  const q = QUALITY[name];
+function pixelNow() { return Math.min(devicePixelRatio || 1, Q.pixel) * resScale; }
+function applyQuality() {
   renderer.setPixelRatio(pixelNow());
-  const sh = leve ? 0 : q.shadows;
-  renderer.shadowMap.enabled = sh > 0;
-  world.setShadowQuality(sh, q.shadowSize);
-  sun.castShadow = sh > 0;
-  const sunMap = sh > 1 ? 2048 : 1536;
+  renderer.shadowMap.enabled = true;
+  world.setShadowQuality(Q.shadows, Q.shadowSize);
+  sun.castShadow = true;
+  const sunMap = MOBILE_GPU ? 1536 : 2048;
   if (sun.shadow.mapSize.x !== sunMap) { sun.shadow.mapSize.set(sunMap, sunMap); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  world.setLightCount(leve ? 1 : q.lights);
-  fx.setLite(leve);
-  try { explosives.smokeCount = leve ? 14 : 24; } catch (e) { /* ainda nao criado */ }
-  if (character.skin) character.skin.setShadows(sh > 0);
-  ambient.setLevel(leve ? 0 : name === 'baixa' ? 1 : 2);
-  scenery.setVegetation(leve ? 0 : name === 'baixa' ? 1 : 2);
+  world.setLightCount(Q.lights);
+  fx.setLite(false);
+  try { explosives.smokeCount = 24; } catch (e) { /* ainda nao criado */ }
+  if (character.skin) character.skin.setShadows(true);
+  ambient.setLevel(2);
+  scenery.setVegetation(2);
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   resize();
-  try { localStorage.setItem('sala_quality', name); localStorage.setItem('sala_leve', leve ? '1' : '0'); } catch (e) { /* ignora */ }
-  document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('on', b.dataset.quality === name));
-  showLeve();
-}
-function setLeve(on) { leve = on; applyQuality(qualityName, true); }
-function askLite() {
-  let ok = false;
-  try { setPaused(true); ok = window.confirm('O jogo está pesado. Ativar o MODO LEVE?'); } catch (e) { /* sem dialogo */ }
-  if (ok) { setLeve(true); toast('MODO LEVE LIGADO'); }
 }
 
 function applyRes() {
@@ -1526,8 +1496,6 @@ $('btnMute').addEventListener('click', () => {
   $('btnMute').textContent = audio.muted ? 'Som: desligado' : 'Som: ligado';
 });
 if (store.get('sala_mute', '0') === '1') { audio.setMuted(true); $('btnMute').textContent = 'Som: desligado'; }
-document.querySelectorAll('[data-quality]').forEach((b) => b.addEventListener('click', () => applyQuality(b.dataset.quality)));
-{ const bl = document.getElementById('btnLeve'); if (bl) bl.addEventListener('click', () => setLeve(!leve)); }
 document.addEventListener('visibilitychange', () => { if (document.hidden && state.started && !state.paused) setPaused(true); });
 // no celular, o primeiro toque ja entra em tela cheia e trava deitado (o app instalado ja abre deitado pelo manifesto)
 document.addEventListener('pointerdown', () => { if (DEVICE_MOBILE && fsPref) enterFullscreen(); }, { once: true });
@@ -2270,30 +2238,28 @@ function frame(now) {
   { // reflexo planar do rio (espelho): so quando a agua esta a vista, ao ar livre e fora do modo leve; senao agua escura simples
     const rv = scenery.water && scenery.water.river;
     if (rv) {
-      const mirrorOn = state.outdoor > 0.4 && !leve && qualityName !== 'baixa';
+      const mirrorOn = state.outdoor > 0.4;
       rv.uniforms.uMirror.value = mirrorOn ? 0.22 : 0.0;
-      if (mirrorOn) { try { rv.render(renderer, scene, camera, qualityName === 'alta' ? 1 : 2); } catch (err) { rv.mesh.visible = true; } } else rv.mesh.visible = true;
+      if (mirrorOn) { try { rv.render(renderer, scene, camera, 2); } catch (err) { rv.mesh.visible = true; } } else rv.mesh.visible = true;   // reflexo/refracao a cada 2 quadros, nunca no mesmo quadro da sombra: sem picos
     }
   }
   {
-    const dofWant = !!dof && !leve && qualityName !== 'baixa' && state.outdoor > 0.05;
+    const dofWant = !!dof && state.outdoor > 0.05;
     const fd = Math.hypot(camera.position.x - player.x, camera.position.y - (player.y + 1.0), camera.position.z - player.z);
     let drawn = false;
-    if (dof) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt, dofWant && state.started && !state.paused && !drop.phase ? Math.max(0, Math.min(1, (player.speed - WALK * 1.15) / (RUN - WALK * 1.15))) : 0, !leve && qualityName !== 'baixa'); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
+    if (dof) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt, dofWant && state.started && !state.paused && !drop.phase ? Math.max(0, Math.min(1, (player.speed - WALK * 1.15) / (RUN - WALK * 1.15))) : 0, true); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
     if (!drawn) { renderer.setRenderTarget(null); renderer.render(scene, camera); }
   }
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v49';
+    if (el) el.textContent = fps + ' fps · v50';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;
-      if (fps < 40 && resScale > 0.7 && adaptT >= 2) { resScaleCap = resScale - 0.05; resScale = Math.max(0.7, resScale - 0.1); adaptT = 0; }
+      if (fps < 46 && resScale > 0.55 && adaptT >= 2) { resScaleCap = resScale - 0.05; resScale = Math.max(0.55, resScale - 0.1); adaptT = 0; }
       else if (fps >= 58 && resScale < Math.min(1, resScaleCap) && adaptT >= 12) { resScale = Math.min(Math.min(1, resScaleCap), resScale + 0.05); adaptT = 0; }   // sobe devagar e nunca volta ao nivel que travou
-      // so PERGUNTA (uma vez por sessao); nunca liga o modo leve sozinho
-      if (fps < 24) { lowFps += 1; if (lowFps >= 8 && !leve && !askedLite) { askedLite = true; lowFps = 0; askLite(); } } else lowFps = 0;
       if (resScale !== prev) applyRes();
     }
     fpsAcc = 0; fpsN = 0;
@@ -2302,7 +2268,8 @@ function frame(now) {
 
 // ------------------------------------------------------------------ inicializacao
 function init() {
-  applyQuality(qualityName, true);
+  applyQuality();
+  try { renderer.compile(scene, camera); } catch (e) { /* sem pre-compilacao */ }   // compila os shaders agora, nao no meio da partida (evita travadas)
   loadout.reset();
   syncWeaponVisual();
   // pose inicial para o primeiro quadro ja ter personagem e arma no lugar

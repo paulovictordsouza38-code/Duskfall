@@ -4,8 +4,8 @@
 // Materiais do exterior ignoram a nevoa da sala (fog:false) e usam "brilho proprio" leve, assim
 // nao dependem das luzes internas e o visual da sala nao muda.
 import * as THREE from 'three';
-import { makeBox, makeCircle, setTerrain } from './logic/collision.js';
-import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN, grassField, flowerField, forestField } from './logic/terrain.js';
+import { makeBox, makeCircle, setTerrain, terrainAt } from './logic/collision.js';
+import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN, WORLD, grassField, flowerField, forestField } from './logic/terrain.js';
 import { buildRegiao, FLAT_ZONES, RAVINA } from './logic/regiao.js';
 import { buildCasas } from './logic/casas.js';
 import { findBasins } from './logic/basins.js';
@@ -239,7 +239,9 @@ export function buildScenery(scene, lib, renderer) {
     // o ruido procedural so vale longe das construcoes (mascara pelos colisores); depois o relevo vale para jogador, bots, itens, granadas e tiros
     const nmask = buildNoiseMask(colliders);
     setNoiseMask(nmask);
-    setTerrain(makeTerrainSurface(-84, 84, -312, -17, 3));
+    const innerSurf = makeTerrainSurface(-84, 84, -312, -17, 3);
+    const outerSurf = makeTerrainSurface(WORLD.x0, WORLD.x1, WORLD.z0, WORLD.z1, WORLD.cell);   // mundo aberto: a MESMA malha que se ve e que se pisa
+    setTerrain((x, z) => (x > -84 && x < 84 && z > -312 && z < -17 ? innerSurf(x, z) : outerSurf(x, z)));
     // chao com relevo: malha de 3 m em volta da area jogavel + planos simples (sem relevo) mais longe
     const g = buildTerrainGrid(-84, 84, -312, -17, 3);
     const geo = new THREE.BufferGeometry();
@@ -256,70 +258,60 @@ export function buildScenery(scene, lib, renderer) {
     terrain.name = 'relevo';
     terrain.userData.noMerge = true; terrain.userData.noAuto = true; terrain.userData.ground = true;
     root.add(terrain);
-    const farMat = groundMat({});
-    const farPlane = (x0, x1, z0, z1) => {
-      const pg = new THREE.PlaneGeometry(x1 - x0, z1 - z0, 1, 1);
-      const uv = pg.attributes.uv;
-      pg.rotateX(-Math.PI / 2);
-      const pp = pg.attributes.position;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, (pp.getX(i) + (x0 + x1) / 2) / 10.5, (pp.getZ(i) + (z0 + z1) / 2) / 10.5);
-      const m = new THREE.Mesh(pg, farMat);
-      m.userData.ground = true;
-      m.position.set((x0 + x1) / 2, -0.01, (z0 + z1) / 2);
-      root.add(m);
-    };
-    farPlane(-420, -84, -420, -17); farPlane(84, 420, -420, -17); farPlane(-84, 84, -420, -312);
-    buildMountains();
+    buildOuterWorld();
   };
 
-  // montanhas ao fundo: anel de malha (so visual, sem colisao) em volta do mapa, com cor que vai ficando azulada/embacada com a distancia
-  const buildMountains = () => {
-    const NA = 160, NR = 26, { cx, cz, r0, r1 } = MOUNTAIN;
-    const pos = new Float32Array((NA + 1) * (NR + 1) * 3), col = new Float32Array((NA + 1) * (NR + 1) * 3), H = new Float32Array((NA + 1) * (NR + 1));
-    for (let a = 0; a <= NA; a++) for (let r = 0; r <= NR; r++) {
-      const ang = (a % NA) / NA * Math.PI * 2, rad = r0 - 8 + (r1 - r0 + 8) * r / NR;
-      const x = cx + Math.cos(ang) * rad, z = cz + Math.sin(ang) * rad;
-      H[a * (NR + 1) + r] = mountainHeight(x, z);
-      const k = (a * (NR + 1) + r) * 3; pos[k] = x; pos[k + 1] = H[a * (NR + 1) + r] - 0.02; pos[k + 2] = z;
-    }
+  // ---- mundo aberto: fora da arena o chao continua (colinas, depois serras) numa malha unica; alem dela, um plano plano ate o infinito
+  const buildOuterWorld = () => {
+    const { x0, x1, z0, z1, cell } = WORLD, nx = Math.round((x1 - x0) / cell), nz = Math.round((z1 - z0) / cell);
+    const NV = (nx + 1) * (nz + 1), pos = new Float32Array(NV * 3), uv = new Float32Array(NV * 2), col = new Float32Array(NV * 3), H = new Float32Array(NV);
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) H[j * (nx + 1) + i] = terrainHeight(x0 + i * cell, z0 + j * cell);
     const L = [-0.35, 0.72, -0.6], ln = Math.hypot(...L);
-    for (let a = 0; a <= NA; a++) for (let r = 0; r <= NR; r++) {
-      const k = a * (NR + 1) + r, h = H[k];
-      const hA = H[Math.min(NA, a + 1) * (NR + 1) + r] - H[Math.max(0, a - 1) * (NR + 1) + r], hR = H[a * (NR + 1) + Math.min(NR, r + 1)] - H[a * (NR + 1) + Math.max(0, r - 1)];
-      const ang = (a % NA) / NA * Math.PI * 2, dx = -Math.sin(ang), dz = Math.cos(ang), rx = Math.cos(ang), rz = Math.sin(ang);
-      const step = (r1 - r0) / NR * 2, arc = (r0 + (r1 - r0) * r / NR) * Math.PI * 2 / NA * 2;
-      const sx = (hA / arc) * dx + (hR / step) * rx, sz = (hA / arc) * dz + (hR / step) * rz;
-      const nl = Math.hypot(sx, 1, sz), lam = Math.max(0, (-sx * L[0] + 1 * L[1] - sz * L[2]) / (nl * ln));
-      const shade = 0.55 + 0.75 * lam;
-      const alt = Math.min(1, h / 110), rock = Math.min(1, Math.max(0, (Math.hypot(sx, sz) - 0.35) * 1.6));
-      // verde-oliva embaixo -> rocha cinza-marrom em cima; neve fraca nos picos mais altos
-      let R = 0.36 + 0.22 * alt + 0.12 * rock, G = 0.42 + 0.10 * alt, B = 0.30 + 0.20 * alt + 0.06 * rock;
-      const snow = Math.max(0, (h - 105) / 25); R += (0.93 - R) * snow; G += (0.95 - G) * snow; B += (0.98 - B) * snow;
-      R *= shade; G *= shade; B *= shade;
-      const rad = r0 + (r1 - r0) * r / NR, haze = Math.min(0.78, 0.18 + (rad - r0) / (r1 - r0) * 0.6);   // nevoa de distancia
-      col[k * 3] = R + (0.80 - R) * haze; col[k * 3 + 1] = G + (0.62 - G) * haze; col[k * 3 + 2] = B + (0.60 - B) * haze;   // nevoa rosada do fim de tarde
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+      const k = j * (nx + 1) + i, x = x0 + i * cell, z = z0 + j * cell, h = H[k];
+      const sx = (H[j * (nx + 1) + Math.min(nx, i + 1)] - H[j * (nx + 1) + Math.max(0, i - 1)]) / (2 * cell), sz = (H[Math.min(nz, j + 1) * (nx + 1) + i] - H[Math.max(0, j - 1) * (nx + 1) + i]) / (2 * cell);
+      const nl = Math.hypot(sx, 1, sz), lam = Math.max(0, (-sx * L[0] + L[1] - sz * L[2]) / (nl * ln));
+      const shade = Math.max(0.5, 1 + (lam - L[1] / ln) * 1.5);
+      const r = Math.hypot(x - MOUNTAIN.cx, z - MOUNTAIN.cz), alt = Math.min(1, Math.max(0, h) / 110), rock = Math.min(1, Math.max(0, (Math.hypot(sx, sz) - 0.35) * 1.6));
+      const gf = grassField(x, z);
+      let R = (0.95 - 0.2 * gf) + 0.1 * alt - 0.25 * rock * 0, G = 0.93 + 0.04 * gf - 0.05 * alt, B = 0.9 - 0.34 * gf + 0.1 * alt;     // terra com manchas esverdeadas (igual a da arena)
+      const rk = Math.min(1, alt * 1.4 + rock * 0.7); R += (0.95 - R) * rk * 0.55; G += (0.93 - G) * rk * 0.55; B += (0.92 - B) * rk * 0.55;                // rocha cinza nas altitudes e encostas
+      const snow = Math.max(0, (h - 105) / 25); R += (1.1 - R) * snow; G += (1.1 - G) * snow; B += (1.15 - B) * snow;
+      const haze = Math.min(0.85, Math.max(0, (r - MOUNTAIN.r0 + 20) / 330) * 0.95);           // nevoa rosada de fim de tarde com a distancia
+      const f = shade * (1 + 0.55 * Math.min(1, Math.max(0, (r - MOUNTAIN.r0) / 120))); R *= f; G *= f; B *= f;   // serras mais claras (o material do chao escurece muito)
+      R += (1.75 - R) * haze; G += (1.40 - G) * haze; B += (1.36 - B) * haze;
+      pos[k * 3] = x; pos[k * 3 + 1] = h - 0.05; pos[k * 3 + 2] = z; uv[k * 2] = x / 10.5; uv[k * 2 + 1] = z / 10.5;
+      col[k * 3] = R; col[k * 3 + 1] = G; col[k * 3 + 2] = B;
     }
-    const idx = new Uint32Array(NA * NR * 6); let q = 0;
-    for (let a = 0; a < NA; a++) for (let r = 0; r < NR; r++) {
-      const p0 = a * (NR + 1) + r, p1 = p0 + 1, p2 = (a + 1) * (NR + 1) + r, p3 = p2 + 1;
-      idx[q++] = p0; idx[q++] = p1; idx[q++] = p2; idx[q++] = p1; idx[q++] = p3; idx[q++] = p2;
+    const inA = (cx0, cz0, cx1, cz1, a, b, c, d) => cx0 >= a && cx1 <= b && cz0 >= c && cz1 <= d;
+    const idx = []; 
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const cx0 = x0 + i * cell, cz0 = z0 + j * cell, cx1 = cx0 + cell, cz1 = cz0 + cell;
+      if (inA(cx0, cz0, cx1, cz1, -84, 84, -312, -17) || inA(cx0, cz0, cx1, cz1, -9, 9, -19, 16)) continue;   // ja tem o chao detalhado da arena / o piso da sala
+      const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+      idx.push(a, c, b, b, c, d);
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.setIndex(new THREE.BufferAttribute(NV > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
+    geo.computeVertexNormals();
     geo.computeBoundingSphere();
-    const mm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
-    mm.name = 'montanhas'; mm.frustumCulled = false; mm.userData.noMerge = true; mm.userData.noAuto = true;
-    root.add(mm);
+    const om = new THREE.Mesh(geo, groundMat({ vertexColors: true }));
+    om.name = 'mundo'; om.userData.noMerge = true; om.userData.noAuto = true; om.userData.ground = true; om.frustumCulled = false;
+    root.add(om);
+    // alem da malha: chao plano (mesma cor/textura) para nunca aparecer vazio
+    const pg = new THREE.PlaneGeometry(40000, 40000, 1, 1); pg.rotateX(-Math.PI / 2);
+    const pu = pg.attributes.uv; for (let i = 0; i < pu.count; i++) pu.setXY(i, pg.attributes.position.getX(i) / 10.5, pg.attributes.position.getZ(i) / 10.5);
+    const fp = new THREE.Mesh(pg, groundMat({ color: 0xa09a8a })); fp.position.set(0, -0.12, 0); fp.userData.ground = true; fp.userData.noMerge = true; fp.userData.noAuto = true; fp.frustumCulled = false;
+    root.add(fp);
   };
 
   // limites: so se pode ir para fora pelas janelas do fundo; blocos invisiveis fecham as laterais e o perimetro
-  colliders.push(makeBox(-70, -17, -8, 45));            // fora da lateral esquerda da sala
-  colliders.push(makeBox(8, -17, 70, 45));              // fora da lateral direita da sala
-  colliders.push(makeBox(-70, -306, 70, -305, -30, 40));   // fundo da regiao nova (a ravina e as pontes ligam as duas partes)
-  colliders.push(makeBox(-71, -306, -70, 45, -30, 40));
-  colliders.push(makeBox(70, -306, 71, 45, -30, 40));
+  // mundo aberto: sem paredes invisiveis; so quatro limites muito longe (as bordas da malha do terreno)
+  colliders.push(makeBox(-WORLD.x1 - 1, WORLD.z0 + 6, -WORLD.x1, WORLD.z1 - 6, -30, 400), makeBox(WORLD.x1, WORLD.z0 + 6, WORLD.x1 + 1, WORLD.z1 - 6, -30, 400));
+  colliders.push(makeBox(WORLD.x0 + 6, WORLD.z0 - 1, WORLD.x1 - 6, WORLD.z0, -30, 400), makeBox(WORLD.x0 + 6, WORLD.z1, WORLD.x1 - 6, WORLD.z1 + 1, -30, 400));
 
   // ---------------------------------------------------------------- materiais
   const mConcrete = mat(0x8a857d, concreteSet.map, 0.12, 0.36);
@@ -1096,6 +1088,8 @@ export function buildScenery(scene, lib, renderer) {
   // o ceu acompanha a camera (sem paralaxe); os elevadores de obra sobem e descem sozinhos
   let updateLightsRef = null;
   function update(camera, dt = 0) {
+    if (grassState.pump) grassState.pump(camera);
+    for (const c of forestCells) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; const v = dx * dx + dz * dz < 400 * 400; if (c.tr.visible !== v) { c.tr.visible = v; c.cr.visible = v; } }
     for (const c of grassState.chunks) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; const v = dx * dx + dz * dz < 78 * 78 && grassState.level > 0; if (c.im.visible !== v) c.im.visible = v; }
     sky.position.copy(camera.position);
     for (const c of casaGroups) { const dx = c.x - camera.position.x, dz = c.z - camera.position.z; const v = dx * dx + dz * dz < 110 * 110; if (c.grp.visible !== v) c.grp.visible = v; }
@@ -1234,6 +1228,7 @@ export function buildScenery(scene, lib, renderer) {
   let treeListRef = [];
   const waterKeys = new Set();
   const grassState = { chunks: [], level: 2 };
+  const forestCells = [];
   const waterBodies = { river: null, ponds: [], tick: () => {} };
   const treeWind = { value: 0 };
   const updateLights = (dt) => {
@@ -1327,28 +1322,38 @@ export function buildScenery(scene, lib, renderer) {
       if (sl > 0.45) continue;
       list.push({ x, y, z, pine: jr() < (z < -160 ? 0.7 : 0.35), far: false });
     }
-    for (let k = 0; k < 170; k++) {                       // floresta distante, fora da area jogavel (so visual, sem colisao)
-      const side = jr();
-      let x, z;
-      if (side < 0.7) { x = (jr() < 0.5 ? -1 : 1) * (92 + jr() * 70); z = -330 + jr() * 320; } else { x = -150 + jr() * 300; z = -318 - jr() * 50; }
-      if (Math.abs(x) <= 90 && z > -318) continue;
-      list.push({ x, y: 0, z, pine: jr() < 0.6, far: true });
+    for (let gx = -540; gx <= 540; gx += 12) for (let gz = -700; gz <= 380; gz += 12) {     // mundo aberto: floresta fora da arena (so visual, sem colisao), agrupada por areas
+      const x = gx + (jr() - 0.5) * 12, z = gz + (jr() - 0.5) * 12;
+      if (Math.hypot(x, z + 165) > 540 || (Math.abs(x) < 90 && z > -318 && z < -12) || (Math.abs(x) < 14 && z > -24 && z < 21)) continue;
+      if (jr() > 0.06 + forestField(x, z) * 0.7) continue;
+      if (z < RAVINA.z0 + 8 && z > RAVINA.z1 - 8 && Math.abs(x) < 260) continue;
+      const y = terrainAt(x, z);
+      if (y > 45 || Math.hypot(terrainAt(x + 1.5, z) - y, terrainAt(x, z + 1.5) - y) > 0.5) continue;
+      list.push({ x, y, z, pine: jr() < (y > 14 ? 0.8 : 0.45), far: true });
     }
     treeListRef = list.filter((q) => !q.far);
     let colN = 0;
-    const make = (pine) => {
-      const items = list.filter((q) => q.pine === pine);
+    const build = (items, far) => {
+      if (!items.length) return;
+      const pine = items[0].pine;
       const tr = new THREE.InstancedMesh(pine ? trunkGeoP : trunkGeoB, trunkMat, items.length);
       const cr = new THREE.InstancedMesh(pine ? crownP : crownB, mLeaf, items.length);
       const d = new THREE.Object3D(), col = new THREE.Color();
       items.forEach((q, i) => {
-        const sc = (q.far ? 1.3 : 0.8) + jr() * 0.7;
+        const sc = (far ? 1.15 : 0.8) + jr() * 0.7;
         d.position.set(q.x, q.y - 0.05, q.z); d.rotation.set(0, jr() * 6.28, 0); d.scale.set(sc, sc * (0.9 + jr() * 0.3), sc); d.updateMatrix();
         tr.setMatrixAt(i, d.matrix); cr.setMatrixAt(i, d.matrix);
         col.setHSL(0.27 + (jr() - 0.5) * 0.06, 0.15 * jr(), 0.9 + jr() * 0.1); cr.setColorAt(i, col);
-        if (!q.far && colN++ < 240) colliders.push(makeCircle(q.x, q.z, 0.4 * sc, q.y, q.y + 7));
+        if (!far && colN++ < 240) colliders.push(makeCircle(q.x, q.z, 0.4 * sc, q.y, q.y + 7));
       });
-      for (const o of [tr, cr]) { o.userData.noAuto = true; o.userData.noMerge = true; o.frustumCulled = false; root.add(o); }
+      for (const o of [tr, cr]) { o.userData.noAuto = true; o.userData.noMerge = true; o.frustumCulled = far; if (far) o.computeBoundingSphere(); root.add(o); }
+      if (far) { let sx = 0, sz = 0; for (const q of items) { sx += q.x; sz += q.z; } forestCells.push({ tr, cr, cx: sx / items.length, cz: sz / items.length }); }
+    };
+    const make = (pine) => {
+      build(list.filter((q) => q.pine === pine && !q.far), false);
+      const cells = new Map();
+      for (const q of list) if (q.far && q.pine === pine) { const k = Math.floor(q.x / 96) + ',' + Math.floor(q.z / 96); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(q); }
+      for (const items of cells.values()) build(items, true);
     };
     make(false); make(true);
   }
@@ -1461,18 +1466,32 @@ export function buildScenery(scene, lib, renderer) {
     };
     const tint = new THREE.Color(), d = new THREE.Object3D();
     const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = (gr() * (i + 1)) | 0; [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
-    for (let cx0 = -84; cx0 < 84; cx0 += CH) for (let cz0 = -312; cz0 < -17; cz0 += CH) {
+    const inInner = (x, z) => x > -83 && x < 83 && z > -311 && z < -18;
+    const okOuter = (x, z) => {
+      if ((x > -12 && x < 12 && z > -21 && z < 18) || inInner(x, z)) return false;                              // sala de tiro e arena (a arena tem o seu proprio espalhamento)
+      const y = terrainAt(x, z);
+      if (y > 50 || (z < RAVINE_Z0 + 1 && z > RAVINE_Z1 - 1 && y < RIVER_LEVEL_G + 0.5)) return false;
+      return Math.hypot(terrainAt(x + 1, z) - y, terrainAt(x, z + 1) - y) < 0.8;
+    };
+    // um pedaco (32 m) de capim + flores; gerador: devolve o controle a cada poucas colunas para nunca travar um quadro
+    function* chunkJob(cx0, cz0, outer) {
       const tufts = [], flowers = [];
-      for (let x = cx0; x < Math.min(cx0 + CH, 84); x += 0.9) for (let z = cz0; z < Math.min(cz0 + CH, -17); z += 0.9) {
-        const px = x + (gr() - 0.5) * 0.9, pz = z + (gr() - 0.5) * 0.9;
-        if (px < -83 || px > 83 || pz < -311 || pz > -18) continue;
-        const gf = grassField(px, pz);
-        if (gr() < gf * 0.95 && okSpot(px, pz)) tufts.push([px, pz]);
-        const ff = flowerField(px, pz) * gf;
-        if (gr() < ff * 0.38 && gmask.dist(px, pz) > 1.2) { if (okSpot(px, pz)) flowers.push([px, pz]); }
+      let col = 0;
+      for (let x = cx0; x < cx0 + CH; x += 0.9) {
+        for (let z = cz0; z < cz0 + CH; z += 0.9) {
+          const px = x + (gr() - 0.5) * 0.9, pz = z + (gr() - 0.5) * 0.9;
+          if (outer ? inInner(px, pz) : (px < -83 || px > 83 || pz < -311 || pz > -18)) continue;
+          let gf = grassField(px, pz);
+          if (outer) { if (!okOuter(px, pz)) continue; gf *= 1 - smooth01((terrainAt(px, pz) - 22) / 26); }
+          if (gr() < gf * 0.95 && (outer || okSpot(px, pz))) tufts.push([px, pz]);
+          const ff = flowerField(px, pz) * gf;
+          if (gr() < ff * 0.38 && (outer || gmask.dist(px, pz) > 1.2) && (outer || okSpot(px, pz))) flowers.push([px, pz]);
+        }
+        if ((++col & 7) === 0) yield;
       }
+      yield;
       const mk = (pts, geo, mat, scl, isFlower) => {
-        if (!pts.length) return;
+        if (!pts.length) return null;
         shuffle(pts);
         const vars = isFlower ? new Float32Array(pts.length) : null;
         let gg = geo;
@@ -1480,7 +1499,7 @@ export function buildScenery(scene, lib, renderer) {
         const im = new THREE.InstancedMesh(gg, mat, pts.length);
         pts.forEach(([x, z], i) => {
           const sc = scl[0] + gr() * (scl[1] - scl[0]);
-          d.position.set(x, terrainHeight(x, z) - 0.03, z); d.rotation.set((gr() - 0.5) * 0.18, gr() * 6.28, (gr() - 0.5) * 0.18); d.scale.set(sc * (0.85 + gr() * 0.4), sc, sc * (0.85 + gr() * 0.4)); d.updateMatrix();
+          d.position.set(x, terrainAt(x, z) - 0.03, z); d.rotation.set((gr() - 0.5) * 0.18, gr() * 6.28, (gr() - 0.5) * 0.18); d.scale.set(sc * (0.85 + gr() * 0.4), sc, sc * (0.85 + gr() * 0.4)); d.updateMatrix();
           im.setMatrixAt(i, d.matrix);
           if (isFlower) { vars[i] = (gr() * 4) | 0; tint.setRGB(0.92 + gr() * 0.08, 0.92 + gr() * 0.08, 0.92 + gr() * 0.08); } else tint.setHSL(0.2 + (gr() - 0.5) * 0.08, 0.1 * gr(), 0.7 + gr() * 0.25);
           im.setColorAt(i, tint);
@@ -1488,11 +1507,48 @@ export function buildScenery(scene, lib, renderer) {
         im.userData.ground = true; im.userData.noMerge = true; im.userData.noAuto = true; im.castShadow = false; im.receiveShadow = true;
         im.frustumCulled = true;
         root.add(im);
-        grassState.chunks.push({ im, total: pts.length, cx: cx0 + CH / 2, cz: cz0 + CH / 2 });
+        const rec = { im, total: pts.length, cx: cx0 + CH / 2, cz: cz0 + CH / 2, outer, cloned: isFlower ? gg : null };
+        grassState.chunks.push(rec);
+        return rec;
       };
-      mk(tufts, tuftG, mGrass, [0.7, 1.35], false);
-      mk(flowers, flowerG, mFlower, [0.8, 1.3], true);
+      const out = [mk(tufts, tuftG, mGrass, [0.7, 1.35], false)];
+      yield;
+      out.push(mk(flowers, flowerG, mFlower, [0.8, 1.3], true));
+      return out.filter(Boolean);
     }
+    const smooth01 = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+    for (let cx0 = -84; cx0 < 84; cx0 += CH) for (let cz0 = -312; cz0 < -17; cz0 += CH) { const job = chunkJob(cx0, cz0, false); while (!job.next().done); }   // arena: pronta na carga
+
+    // mundo aberto: gera os pedacos em volta da camera aos poucos (orcamento de tempo por quadro) e descarta os distantes
+    const built = new Map(), queue = [];
+    let curJob = null, curKey = null;
+    const keyOf = (i, j) => i + ',' + j;
+    grassState.pump = (camera) => {
+      const cx = camera.position.x, cz = camera.position.z, ci = Math.floor((cx + 84) / CH), cj = Math.floor((cz + 312) / CH), R = 4;
+      for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) {
+        const i = ci + di, j = cj + dj, k = keyOf(i, j);
+        if (built.has(k) || queue.some((q) => q.k === k) || curKey === k) continue;
+        const x0 = -84 + i * CH, z0 = -312 + j * CH, mx = x0 + CH / 2 - cx, mz = z0 + CH / 2 - cz;
+        if (mx * mx + mz * mz > 100 * 100) continue;
+        if (x0 >= -83 && x0 + CH <= 83 && z0 >= -311 && z0 + CH <= -18) continue;      // totalmente dentro da arena
+        queue.push({ k, i, j, x0, z0, dd: mx * mx + mz * mz });
+      }
+      queue.sort((a, b) => a.dd - b.dd); if (queue.length > 24) queue.length = 24;
+      const t0 = performance.now();
+      while (performance.now() - t0 < 1.5) {
+        if (!curJob) { const q = queue.shift(); if (!q) break; curKey = q.k; curJob = chunkJob(q.x0, q.z0, true); }
+        const r = curJob.next();
+        if (r.done) { built.set(curKey, r.value || []); curJob = null; curKey = null; }
+      }
+      for (const [k, recs] of built) {                          // descarta os distantes
+        if (!recs.length) { const [i, j] = k.split(',').map(Number); const mx = -84 + i * CH + CH / 2 - cx, mz = -312 + j * CH + CH / 2 - cz; if (mx * mx + mz * mz > 190 * 190) built.delete(k); continue; }
+        const c0 = recs[0], mx = c0.cx - cx, mz = c0.cz - cz;
+        if (mx * mx + mz * mz > 190 * 190) {
+          for (const c of recs) { root.remove(c.im); c.im.dispose(); if (c.cloned) c.cloned.dispose(); const n = grassState.chunks.indexOf(c); if (n >= 0) grassState.chunks.splice(n, 1); }
+          built.delete(k);
+        }
+      }
+    };
   }
 
   return { root, update, setVegetation: (l) => { grassState.level = l; const f = l >= 2 ? 1 : l === 1 ? 0.4 : 0; for (const c of grassState.chunks) c.im.count = Math.floor(c.total * f); }, skyEnv, leafSSS, trees: treeListRef, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };

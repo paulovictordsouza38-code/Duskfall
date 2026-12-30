@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 export class DepthOfField {
-  constructor(renderer, { samples = 0 } = {}) {
+  constructor(renderer, { samples = 0, taps = 16 } = {}) {
     this.renderer = renderer;
     this.samples = samples;
     this.enabled = true;
@@ -15,6 +15,7 @@ export class DepthOfField {
     this.rt = new THREE.WebGLRenderTarget(4, 4, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples, depthTexture: this.depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.mat = new THREE.ShaderMaterial({
+      defines: { TAPS: taps },
       uniforms: { tColor: { value: this.rt.texture }, tDepth: { value: this.depth }, uNear: { value: 0.1 }, uFar: { value: 1000 }, uFocus: { value: 4 }, uStr: { value: 0 }, uAspect: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uPrevVP: { value: new THREE.Matrix4() }, uInvVP: { value: new THREE.Matrix4() }, uMB: { value: 0 }, tBloom1: { value: null }, tBloom2: { value: null }, uBloom: { value: 0.0 }, uTime: { value: 0 }, uGrade: { value: 1 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: /* glsl */`
@@ -37,10 +38,10 @@ export class DepthOfField {
           if (c0 > 0.01) {
             float r = c0 * 0.012;                                                   // raio em fracao da altura da tela
             vec3 acc = col; float wsum = 1.0;
-            for (int i = 1; i < 16; i++) {
+            for (int i = 1; i < TAPS; i++) {
               float fi = float(i);
               float a = fi * 2.39996;                                               // angulo de ouro
-              float rr = sqrt(fi / 16.0) * r;
+              float rr = sqrt(fi / float(TAPS)) * r;
               vec2 o = vec2(cos(a) * rr / uAspect, sin(a) * rr);
               vec2 uv = vUv + o;
               float di = lin(uv);

@@ -69,6 +69,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;   // PCF com raio: da para variar a maciez por pixel (abaixo)
 // oclusao de ambiente (cantinhos escuros): o pe de paredes e objetos, perto do chao, escurece; chao e tetos (normal vertical) ficam de fora
 const AO_GLSL = `
+  #ifndef NO_AO
   {
     mat3 camR = transpose( mat3( viewMatrix ) );
     vec3 aoWp = cameraPosition + camR * ( -vViewPosition );
@@ -77,6 +78,7 @@ const AO_GLSL = `
     float aoLow = 1.0 - smoothstep( 0.0, 1.3, aoWp.y );
     outgoingLight *= 1.0 - 0.42 * aoWall * aoLow;
   }
+  #endif
   #include <opaque_fragment>`;
 for (const k of ['standard', 'physical']) {
   if (THREE.ShaderLib[k] && !THREE.ShaderLib[k].fragmentShader.includes('aoWall')) THREE.ShaderLib[k].fragmentShader = THREE.ShaderLib[k].fragmentShader.replace('#include <opaque_fragment>', AO_GLSL);
@@ -213,6 +215,7 @@ function applyQuality(name, keepLeve) {
   try { explosives.smokeCount = leve ? 14 : 24; } catch (e) { /* ainda nao criado */ }
   if (character.skin) character.skin.setShadows(sh > 0);
   ambient.setLevel(leve ? 0 : name === 'baixa' ? 1 : 2);
+  scenery.setVegetation(leve ? 0 : name === 'baixa' ? 1 : 2);
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   resize();
   try { localStorage.setItem('sala_quality', name); localStorage.setItem('sala_leve', leve ? '1' : '0'); } catch (e) { /* ignora */ }
@@ -2274,7 +2277,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v45';
+    if (el) el.textContent = fps + ' fps · v46';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

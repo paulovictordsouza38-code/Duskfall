@@ -5,7 +5,7 @@
 // nao dependem das luzes internas e o visual da sala nao muda.
 import * as THREE from 'three';
 import { makeBox, makeCircle, setTerrain } from './logic/collision.js';
-import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN } from './logic/terrain.js';
+import { terrainHeight, buildTerrainGrid, makeTerrainSurface, buildNoiseMask, setNoiseMask, mountainHeight, MOUNTAIN, grassField, flowerField, forestField } from './logic/terrain.js';
 import { buildRegiao, FLAT_ZONES, RAVINA } from './logic/regiao.js';
 import { buildCasas } from './logic/casas.js';
 import { findBasins } from './logic/basins.js';
@@ -246,7 +246,7 @@ export function buildScenery(scene, lib, renderer) {
     geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
     // oclusao de ambiente do chao (assada nos vertices): escurece o pe das paredes, cantos e debaixo das coisas
-    for (let i = 0; i < g.pos.length / 3; i++) { const d = nmask.dist(g.pos[i * 3], g.pos[i * 3 + 2]); const ao = 1 - 0.42 * Math.exp(-d / 2.4); g.col[i * 3] *= ao; g.col[i * 3 + 1] *= ao; g.col[i * 3 + 2] *= ao; }
+    for (let i = 0; i < g.pos.length / 3; i++) { const d = nmask.dist(g.pos[i * 3], g.pos[i * 3 + 2]); const ao = 1 - 0.42 * Math.exp(-d / 2.4); const gf = grassField(g.pos[i * 3], g.pos[i * 3 + 2]); g.col[i * 3] *= ao * (1 - 0.2 * gf); g.col[i * 3 + 1] *= ao * (1 + 0.04 * gf); g.col[i * 3 + 2] *= ao * (1 - 0.34 * gf); }   // terra com manchas esverdeadas onde ha grama
     geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3));
     geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
     geo.computeVertexNormals();   // o chao agora recebe luz (bump/rugosidade): precisa de normais
@@ -1096,6 +1096,7 @@ export function buildScenery(scene, lib, renderer) {
   // o ceu acompanha a camera (sem paralaxe); os elevadores de obra sobem e descem sozinhos
   let updateLightsRef = null;
   function update(camera, dt = 0) {
+    for (const c of grassState.chunks) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; const v = dx * dx + dz * dz < 78 * 78 && grassState.level > 0; if (c.im.visible !== v) c.im.visible = v; }
     sky.position.copy(camera.position);
     for (const c of casaGroups) { const dx = c.x - camera.position.x, dz = c.z - camera.position.z; const v = dx * dx + dz * dz < 110 * 110; if (c.grp.visible !== v) c.grp.visible = v; }
     sun.position.set(camera.position.x - 70, 22, camera.position.z - 210);
@@ -1231,6 +1232,8 @@ export function buildScenery(scene, lib, renderer) {
 
   const leafSSS = { value: 0 };
   let treeListRef = [];
+  const waterKeys = new Set();
+  const grassState = { chunks: [], level: 2 };
   const waterBodies = { river: null, ponds: [], tick: () => {} };
   const treeWind = { value: 0 };
   const updateLights = (dt) => {
@@ -1316,9 +1319,10 @@ export function buildScenery(scene, lib, renderer) {
     const inFlat = (x, z) => FLAT_ZONES.some((q) => x > q[0] - 6 && x < q[2] + 6 && z > q[1] - 6 && z < q[3] + 6);
     const list = [];
     const near = (x, z, d) => list.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < d * d);
-    for (let k = 0; k < 6000 && list.length < 150; k++) {
-      const x = -82 + jr() * 164, z = -308 + jr() * 288;
-      if (treeMask(x, z) < 0.95 || inFlat(x, z) || (z < RAVINA.z0 + 8 && z > RAVINA.z1 - 8) || near(x, z, 7.5)) continue;
+    for (let k = 0; k < 30000 && list.length < 340; k++) {      // espalhamento por instancia: mais arvores em bosques (campo de densidade), poucas no campo aberto
+      const x = -82 + jr() * 164, z = -308 + jr() * 288, ff = forestField(x, z);
+      if (jr() > 0.10 + ff * 0.9) continue;
+      if (treeMask(x, z) < 0.9 || inFlat(x, z) || (z < RAVINA.z0 + 8 && z > RAVINA.z1 - 8) || near(x, z, 3.4 + (1 - ff) * 4.6)) continue;
       const y = terrainHeight(x, z), sl = Math.hypot(terrainHeight(x + 1.5, z) - y, terrainHeight(x, z + 1.5) - y);
       if (sl > 0.45) continue;
       list.push({ x, y, z, pine: jr() < (z < -160 ? 0.7 : 0.35), far: false });
@@ -1331,6 +1335,7 @@ export function buildScenery(scene, lib, renderer) {
       list.push({ x, y: 0, z, pine: jr() < 0.6, far: true });
     }
     treeListRef = list.filter((q) => !q.far);
+    let colN = 0;
     const make = (pine) => {
       const items = list.filter((q) => q.pine === pine);
       const tr = new THREE.InstancedMesh(pine ? trunkGeoP : trunkGeoB, trunkMat, items.length);
@@ -1341,13 +1346,14 @@ export function buildScenery(scene, lib, renderer) {
         d.position.set(q.x, q.y - 0.05, q.z); d.rotation.set(0, jr() * 6.28, 0); d.scale.set(sc, sc * (0.9 + jr() * 0.3), sc); d.updateMatrix();
         tr.setMatrixAt(i, d.matrix); cr.setMatrixAt(i, d.matrix);
         col.setHSL(0.27 + (jr() - 0.5) * 0.06, 0.15 * jr(), 0.9 + jr() * 0.1); cr.setColorAt(i, col);
-        if (!q.far && list.filter((o) => !o.far).indexOf(q) < 90) colliders.push(makeCircle(q.x, q.z, 0.4 * sc, q.y, q.y + 7));
+        if (!q.far && colN++ < 240) colliders.push(makeCircle(q.x, q.z, 0.4 * sc, q.y, q.y + 7));
       });
       for (const o of [tr, cr]) { o.userData.noAuto = true; o.userData.noMerge = true; o.frustumCulled = false; root.add(o); }
     };
     make(false); make(true);
   }
 
+  const RIVER_LEVEL_G = -4.9;
   // ---------------------------------------------------------------- I) agua: rio na ravina (espelho planar) + lagos/pocas nas crateras e valas
   {
     const RIVER_LEVEL = -4.9;                                   // ravina: fundo a -6 m => cerca de 1,1 m de agua no meio
@@ -1386,9 +1392,108 @@ export function buildScenery(scene, lib, renderer) {
       pm.userData.noMerge = true; pm.userData.noAuto = true;
       root.add(pm);
       waterBodies.ponds.push({ level: b.level, cells: b.cells.length });
+      for (const [cx, cz] of b.cells) for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) waterKeys.add((Math.round(cx / 1.5) + ox) + ',' + (Math.round(cz / 1.5) + oz));
     }
     waterBodies.tick = (dt) => river.tick(dt);
   }
 
-  return { root, update, skyEnv, leafSSS, trees: treeListRef, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
+  // ---------------------------------------------------------------- J) capim e flores por instancia (espalhamento pelo mapa inteiro, so em terra)
+  {
+    const gTex = lib.grassBlades(), fTex = lib.flowerAtlas();
+    // folhagem de chao: vento, dispersao de luz do sol (SSS), sumico suave com a distancia; AO assado nos vertices (NO_AO desliga o AO global)
+    const foliageMat = (map, normalMap, { atlas = false, sway = 1, fade = [40, 58], sss = 0.6, emissive = 0.3 } = {}) => {
+      const m = new THREE.MeshStandardMaterial({ map, normalMap, vertexColors: true, alphaTest: 0.4, roughness: 0.85, metalness: 0, fog: false, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: emissive });
+      m.normalScale.set(0.9, 0.9);
+      m.defines = { NO_AO: '' };
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uWind = treeWind; sh.uniforms.uSSS = leafSSS; sh.uniforms.uSunW = { value: new THREE.Vector3(-40, 70, -30).normalize() };
+        sh.vertexShader = 'uniform float uWind;\n' + (atlas ? 'attribute float aVar;\n' : '') + sh.vertexShader
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\n' + (atlas ? '#ifdef USE_MAP\n vMapUv.x = ( vMapUv.x + aVar ) * 0.25;\n#endif\n#ifdef USE_NORMALMAP\n vNormalMapUv.x = ( vNormalMapUv.x + aVar ) * 0.25;\n#endif\n#ifdef USE_EMISSIVEMAP\n vEmissiveMapUv.x = ( vEmissiveMapUv.x + aVar ) * 0.25;\n#endif' : ''))
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            vec3 gOw = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+            float gPh = gOw.x * 0.9 + gOw.z * 0.7;
+            float gBend = position.y * position.y * ${(sway / 0.36).toFixed(3)};
+            transformed.x += ( sin( uWind * 1.9 + gPh ) * 0.09 + sin( uWind * 3.3 + gPh * 1.7 ) * 0.03 ) * gBend;
+            transformed.z += cos( uWind * 1.5 + gPh * 1.3 ) * 0.06 * gBend;
+            transformed *= 1.0 - smoothstep( ${fade[0].toFixed(1)}, ${fade[1].toFixed(1)}, distance( cameraPosition, gOw ) );`);
+        sh.fragmentShader = 'uniform float uSSS;\nuniform vec3 uSunW;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          {
+            vec3 Lv = normalize( ( viewMatrix * vec4( uSunW, 0.0 ) ).xyz );
+            float back = clamp( -dot( normalize( vViewPosition ), Lv ), 0.0, 1.0 );
+            totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.1, 1.0, 0.3 ) * pow( back, 2.2 ) * ${sss.toFixed(2)} * uSSS;
+          }`);
+      };
+      return m;
+    };
+    const mGrass = foliageMat(gTex.map, gTex.normalMap, { sway: 1.0, fade: [40, 58], sss: 1.3, emissive: 0.2 });
+    const mFlower = foliageMat(fTex.map, fTex.normalMap, { atlas: true, sway: 0.7, fade: [34, 50], sss: 0.9, emissive: 0.4 });
+
+    // geometria: planos cruzados, cada um duas vezes (frente e verso) com normais inclinadas para cima: a luz fica macia dos dois lados
+    const crossed = (nPlanes, w, h, base) => {
+      const P = [], U = [], C = [], N = [], I = [];
+      for (let p = 0; p < nPlanes; p++) for (const face of [1, -1]) {
+        const a = p / nPlanes * Math.PI + (face < 0 ? Math.PI : 0), ca = Math.cos(a), sa = Math.sin(a), k = P.length / 3;
+        const nx = sa * 0.35, nz = -ca * 0.35, nl = Math.hypot(nx, 0.94, nz);
+        for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+          const lx = (u - 0.5) * w * (1 - v * 0.15);
+          P.push(lx * ca, v * h, lx * sa); U.push(u, v); N.push(nx / nl, 0.94 / nl, nz / nl);
+          const s = base + (1 - base) * v; C.push(s, s, s);
+        }
+        I.push(k, k + 2, k + 1, k, k + 3, k + 2);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+      g.setIndex(I);
+      return g;
+    };
+    const tuftG = crossed(3, 0.62, 0.55, 0.34), flowerG = crossed(2, 0.3, 0.46, 0.55);
+
+    const gmask = buildNoiseMask(colliders);                       // distancia as construcoes/arvores
+    const gr = rng(31337), CH = 32;
+    const inFlatG = (x, z) => FLAT_ZONES.some((q) => x > q[0] - 0.6 && x < q[2] + 0.6 && z > q[1] - 0.6 && z < q[3] + 0.6);
+    const okSpot = (x, z) => {
+      if (gmask.dist(x, z) < 0.9 || inFlatG(x, z)) return false;
+      if (waterKeys.has(Math.round(x / 1.5) + ',' + Math.round(z / 1.5))) return false;
+      if (z < RAVINE_Z0 + 1 && z > RAVINE_Z1 - 1 && terrainHeight(x, z) < RIVER_LEVEL_G + 0.5) return false;       // leito do rio
+      const y = terrainHeight(x, z);
+      return Math.hypot(terrainHeight(x + 1, z) - y, terrainHeight(x, z + 1) - y) < 0.85;
+    };
+    const tint = new THREE.Color(), d = new THREE.Object3D();
+    const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = (gr() * (i + 1)) | 0; [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+    for (let cx0 = -84; cx0 < 84; cx0 += CH) for (let cz0 = -312; cz0 < -17; cz0 += CH) {
+      const tufts = [], flowers = [];
+      for (let x = cx0; x < Math.min(cx0 + CH, 84); x += 0.9) for (let z = cz0; z < Math.min(cz0 + CH, -17); z += 0.9) {
+        const px = x + (gr() - 0.5) * 0.9, pz = z + (gr() - 0.5) * 0.9;
+        if (px < -83 || px > 83 || pz < -311 || pz > -18) continue;
+        const gf = grassField(px, pz);
+        if (gr() < gf * 0.95 && okSpot(px, pz)) tufts.push([px, pz]);
+        const ff = flowerField(px, pz) * gf;
+        if (gr() < ff * 0.38 && gmask.dist(px, pz) > 1.2) { if (okSpot(px, pz)) flowers.push([px, pz]); }
+      }
+      const mk = (pts, geo, mat, scl, isFlower) => {
+        if (!pts.length) return;
+        shuffle(pts);
+        const vars = isFlower ? new Float32Array(pts.length) : null;
+        let gg = geo;
+        if (isFlower) { gg = geo.clone(); gg.setAttribute('aVar', new THREE.InstancedBufferAttribute(vars, 1)); }   // variedade da flor (coluna do atlas)
+        const im = new THREE.InstancedMesh(gg, mat, pts.length);
+        pts.forEach(([x, z], i) => {
+          const sc = scl[0] + gr() * (scl[1] - scl[0]);
+          d.position.set(x, terrainHeight(x, z) - 0.03, z); d.rotation.set((gr() - 0.5) * 0.18, gr() * 6.28, (gr() - 0.5) * 0.18); d.scale.set(sc * (0.85 + gr() * 0.4), sc, sc * (0.85 + gr() * 0.4)); d.updateMatrix();
+          im.setMatrixAt(i, d.matrix);
+          if (isFlower) { vars[i] = (gr() * 4) | 0; tint.setRGB(0.92 + gr() * 0.08, 0.92 + gr() * 0.08, 0.92 + gr() * 0.08); } else tint.setHSL(0.2 + (gr() - 0.5) * 0.08, 0.1 * gr(), 0.7 + gr() * 0.25);
+          im.setColorAt(i, tint);
+        });
+        im.userData.ground = true; im.userData.noMerge = true; im.userData.noAuto = true; im.castShadow = false; im.receiveShadow = true;
+        im.frustumCulled = true;
+        root.add(im);
+        grassState.chunks.push({ im, total: pts.length, cx: cx0 + CH / 2, cz: cz0 + CH / 2 });
+      };
+      mk(tufts, tuftG, mGrass, [0.7, 1.35], false);
+      mk(flowers, flowerG, mFlower, [0.8, 1.3], true);
+    }
+  }
+
+  return { root, update, setVegetation: (l) => { grassState.level = l; const f = l >= 2 ? 1 : l === 1 ? 0.4 : 0; for (const c of grassState.chunks) c.im.count = Math.floor(c.total * f); }, skyEnv, leafSSS, trees: treeListRef, water: waterBodies, fire: practical.fire, colliders, elevators, drums, getDrumMesh: () => drumMesh, casaLoot: casas.loot, regiaoLoot: regiao.loot };
 }

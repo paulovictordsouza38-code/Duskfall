@@ -687,6 +687,59 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
     });
   }
 
+  // ---------------- capim: touceira de laminas (cor com alfa + normal map arredondado por lamina) ----------------
+  function grassBlades() {
+    return once('grassBlades', () => {
+      const W = 128, H = 256, rand = mulberry32(91);
+      const cm = makeCanvas(W, H), cn = makeCanvas(W, H), g = cm.getContext('2d'), gn = cn.getContext('2d');
+      gn.fillStyle = 'rgb(128,128,255)'; gn.fillRect(0, 0, W, H);
+      for (let i = 0; i < 11; i++) {
+        const bx = 10 + (i + rand() * 0.6) * (W - 20) / 11, h = 120 + rand() * 130, tip = bx + (rand() - 0.5) * 46, w = 6 + rand() * 6;
+        const path = (c) => { c.beginPath(); c.moveTo(bx - w, H); c.quadraticCurveTo(bx - w * 0.5 + (tip - bx) * 0.3, H - h * 0.55, tip, H - h); c.quadraticCurveTo(bx + w * 0.5 + (tip - bx) * 0.3, H - h * 0.55, bx + w, H); c.closePath(); };
+        const gr = g.createLinearGradient(0, H, 0, H - h), hue = 68 + rand() * 30;
+        gr.addColorStop(0, `hsl(${hue},45%,11%)`); gr.addColorStop(0.45, `hsl(${hue},48%,22%)`); gr.addColorStop(1, `hsl(${hue - 6},50%,36%)`);
+        g.fillStyle = gr; path(g); g.fill();
+        const gx = gn.createLinearGradient(bx - w, 0, bx + w, 0);              // normal: esquerda inclina para um lado, direita para o outro (lamina arredondada)
+        gx.addColorStop(0, 'rgb(66,128,232)'); gx.addColorStop(0.5, 'rgb(128,128,255)'); gx.addColorStop(1, 'rgb(190,128,232)');
+        gn.fillStyle = gx; path(gn); gn.fill();
+      }
+      const m = tex(cm, true), n = tex(cn);
+      m.wrapS = m.wrapT = n.wrapS = n.wrapT = THREE.ClampToEdgeWrapping;
+      return { map: m, normalMap: n };
+    });
+  }
+
+  // ---------------- flores: 4 variedades lado a lado (branca, amarela, rosa, roxa), com caule, folhas e normal map nas petalas ----------------
+  function flowerAtlas() {
+    return once('flowerAtlas', () => {
+      const CW = 128, CH = 192, N = 4, rand = mulberry32(95);
+      const cm = makeCanvas(CW * N, CH), cn = makeCanvas(CW * N, CH), g = cm.getContext('2d'), gn = cn.getContext('2d');
+      gn.fillStyle = 'rgb(128,128,255)'; gn.fillRect(0, 0, CW * N, CH);
+      const petals = ['#f4f1e6', '#f2c632', '#e8739a', '#8a62c9'], centers = ['#e9b824', '#8a5a1c', '#f6e27a', '#f1d34c'];
+      for (let v = 0; v < N; v++) {
+        const cx = v * CW + CW / 2, headY = 60, sh = 'rgb(64,120,48)';
+        g.strokeStyle = sh; g.lineWidth = 5; g.beginPath(); g.moveTo(cx, CH); g.quadraticCurveTo(cx + 6, 130, cx, headY + 18); g.stroke();
+        g.fillStyle = 'rgb(70,132,52)';
+        for (const s of [-1, 1]) { g.beginPath(); g.ellipse(cx + s * 16, 140 - s * 6, 17, 6, s * -0.5, 0, 6.3); g.fill(); }
+        const nP = 7;
+        for (let p = 0; p < nP; p++) {
+          const a = p / nP * Math.PI * 2 + rand() * 0.2;
+          for (const [c, fill, grad] of [[g, petals[v], false], [gn, null, true]]) {
+            c.save(); c.translate(cx, headY); c.rotate(a); c.beginPath(); c.ellipse(0, -19, 9, 20, 0, 0, 6.3);
+            if (grad) { const gg = c.createLinearGradient(-9, 0, 9, 0); gg.addColorStop(0, 'rgb(70,128,230)'); gg.addColorStop(0.5, 'rgb(128,150,250)'); gg.addColorStop(1, 'rgb(186,128,230)'); c.fillStyle = gg; } else c.fillStyle = fill;
+            c.fill(); c.restore();
+          }
+        }
+        g.fillStyle = centers[v]; g.beginPath(); g.arc(cx, headY, 9, 0, 6.3); g.fill();
+        const rg = gn.createRadialGradient(cx, headY, 1, cx, headY, 9); rg.addColorStop(0, 'rgb(128,128,255)'); rg.addColorStop(1, 'rgb(128,180,200)');
+        gn.fillStyle = rg; gn.beginPath(); gn.arc(cx, headY, 9, 0, 6.3); gn.fill();
+      }
+      const m = tex(cm, true), n = tex(cn);
+      m.wrapS = m.wrapT = n.wrapS = n.wrapT = THREE.ClampToEdgeWrapping;
+      return { map: m, normalMap: n };
+    });
+  }
+
   // ---------------- asfalto molhado: poças espelhadas, pista umida brilhante, remendos secos (mapa de rugosidade) ----------------
   function asphaltWet() {
     return once('asphaltWet', () => {
@@ -712,7 +765,7 @@ export function createTextureLib(renderer, { size = 512 } = {}) {
   return {
     concrete, metalPanel, fabric, molle, rubber, crate, stripes, backstop,
     asphaltWet, groundRough,
-    bark, leaves,
+    bark, leaves, grassBlades, flowerAtlas,
     stone, wood, roofTile, silhouettePaper, steelPlate, textTexture, bulletHole, flashTexture,
   };
 }

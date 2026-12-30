@@ -194,3 +194,12 @@ export function mountainHeight(x, z) {
   const base = Math.pow(big, 1.6) * 150 * (0.5 + 0.5 * gap) + 16 * fbm(x * 0.03, z * 0.03, 3);
   return Math.max(0, base) * env;
 }
+
+
+// ---------------------------------------------------------------- campos de densidade (0..1) para espalhar vegetacao: mesma funcao em todo aparelho
+/** manchas de grama (sempre sobra um pouco de terra nua) */
+export function grassField(x, z) { return 0.1 + 0.9 * smooth((fbm(x * 0.034 + 11.3, z * 0.034 - 7.7, 3) + 0.22) / 0.5); }
+/** manchas onde nascem flores */
+export function flowerField(x, z) { return smooth((fbm(x * 0.05 + 60.1, z * 0.05 - 20.4, 2) - 0.12) / 0.3); }
+/** bosques: onde as arvores ficam mais juntas */
+export function forestField(x, z) { return smooth((fbm(x * 0.021 - 40.2, z * 0.021 + 9.9, 3) + 0.05) / 0.5); }

@@ -85,6 +85,71 @@ export class Ambient {
     this.flocks = [0, 1, 2].map((i) => ({ cx: rnd(-60, 60), cz: rnd(-250, -60), r: rnd(35, 70), w: (i % 2 ? 1 : -1) * rnd(0.10, 0.18), a: rnd(0, 6.28), h: rnd(38, 64), n: 0 }));
     this.bird = Array.from({ length: this.bN }, (_, i) => ({ f: i % 3, dx: rnd(-5, 5), dz: rnd(-5, 5), dh: rnd(-3, 3), ph: rnd(0, 6.28) }));
     this.root.add(this.birds);
+
+    // ---- raios de sol (luz volumetrica falsa): feixes aditivos suaves na direcao do sol, nas copas das arvores proximas.
+    // Cada feixe e uma fita que gira em torno do eixo da luz para sempre olhar para a camera; fica mais forte quando se olha para o sol.
+    this.shN = 60;
+    const sg = new THREE.InstancedBufferGeometry();
+    const q = new THREE.PlaneGeometry(1, 1); q.translate(0, 0.5, 0);
+    sg.index = q.index; sg.setAttribute('position', q.attributes.position);
+    this.shBase = new THREE.InstancedBufferAttribute(new Float32Array(this.shN * 3), 3);
+    this.shSz = new THREE.InstancedBufferAttribute(new Float32Array(this.shN * 3), 3);
+    sg.setAttribute('aBase', this.shBase); sg.setAttribute('aSz', this.shSz);
+    sg.instanceCount = 0;
+    this.sunL = new THREE.Vector3(-40, 70, -30).normalize();       // direcao PARA o sol (a mesma da luz do jogo)
+    this.shU = { uAxis: { value: this.sunL.clone().negate() }, uTime: { value: 0 }, uInt: { value: 0 }, uCol: { value: new THREE.Color(1.0, 0.86, 0.52) } };
+    const sm = new THREE.ShaderMaterial({
+      uniforms: this.shU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      vertexShader: `
+        attribute vec3 aBase; attribute vec3 aSz;
+        uniform vec3 uAxis; uniform float uTime;
+        varying vec2 vUv; varying vec3 vW; varying float vPh;
+        void main() {
+          vec3 toCam = normalize( cameraPosition - aBase );
+          vec3 side = normalize( cross( uAxis, toCam ) );
+          float sway = sin( uTime * 0.6 + aSz.z ) * 0.5;
+          vec3 p = aBase + uAxis * ( position.y * aSz.y ) + side * ( position.x * aSz.x * ( 0.6 + 0.9 * position.y ) + sway * position.y );
+          vUv = vec2( position.x + 0.5, position.y ); vW = p; vPh = aSz.z;
+          gl_Position = projectionMatrix * viewMatrix * vec4( p, 1.0 );
+        }`,
+      fragmentShader: `
+        uniform vec3 uAxis; uniform float uTime; uniform float uInt; uniform vec3 uCol;
+        varying vec2 vUv; varying vec3 vW; varying float vPh;
+        void main() {
+          float across = 1.0 - abs( vUv.x - 0.5 ) * 2.0; across = across * across * ( 3.0 - 2.0 * across );
+          float along = smoothstep( 0.0, 0.12, vUv.y ) * ( 1.0 - smoothstep( 0.5, 1.0, vUv.y ) );
+          float shimmer = 0.72 + 0.28 * sin( uTime * 1.2 + vPh + vUv.y * 7.0 );
+          vec3 V = normalize( vW - cameraPosition );
+          float sc = pow( max( dot( V, -uAxis ), 0.0 ), 2.0 );
+          float near = smoothstep( 2.5, 8.0, length( vW - cameraPosition ) );
+          float a = across * across * along * shimmer * uInt * ( 0.18 + 0.82 * sc ) * near;
+          gl_FragColor = vec4( uCol, a );
+        }`,
+    });
+    this.shafts = new THREE.Mesh(sg, sm);
+    this.shafts.frustumCulled = false; this.shafts.renderOrder = 7; this.shafts.visible = false;
+    this.shafts.userData.noMerge = true; this.shafts.userData.noAuto = true; this.shafts.userData.dynamic = true;
+    this.root.add(this.shafts);
+    this._shTree = '';
+  }
+
+  _fillShafts(near) {
+    const trees = near.slice().sort((p, q) => (p.x * p.x + p.z * p.z) - (q.x * q.x + q.z * q.z)).slice(0, 0);
+    const B = this.shBase.array, S = this.shSz.array;
+    let n = 0;
+    for (const tr of near) {
+      if (n + 3 > this.shN) break;
+      let h = Math.imul((tr.x * 131) | 0, 374761393) ^ Math.imul((tr.z * 313) | 0, 668265263);
+      const r = () => { h = Math.imul(h ^ (h >>> 15), 2246822519); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
+      const k = 2 + ((r() * 2) | 0);                                       // 2 ou 3 feixes por arvore
+      for (let i = 0; i < k && n < this.shN; i++, n++) {
+        const top = tr.y + 7.5 + r() * 4;                                 // comeca acima da copa e atravessa as folhas
+        B[n * 3] = tr.x + this.sunL.x * 4 + (r() - 0.5) * 3.2; B[n * 3 + 1] = top; B[n * 3 + 2] = tr.z + this.sunL.z * 4 + (r() - 0.5) * 3.2;
+        S[n * 3] = 0.7 + r() * 1.5; S[n * 3 + 1] = 12 + r() * 10; S[n * 3 + 2] = r() * 6.28;
+      }
+    }
+    this.shBase.needsUpdate = this.shSz.needsUpdate = true;
+    this.shafts.geometry.instanceCount = n;
   }
 
   setLevel(l) { this.level = l; }
@@ -119,6 +184,12 @@ export class Ambient {
     // ---- arvores proximas (para as folhas)
     this._nearT -= dt;
     if (this._nearT <= 0 && ctx.trees) { this._nearT = 1.5; this._nearTrees = ctx.trees.filter((q) => (q.x - ctx.px) ** 2 + (q.z - ctx.pz) ** 2 < 38 * 38); }
+
+    // ---- raios de sol atravessando as arvores
+    const showS = od > 0.3 && lv > 1;
+    this.shafts.visible = showS && this.shafts.geometry.instanceCount > 0;
+    this.shU.uTime.value = t; this.shU.uInt.value = 0.75 * Math.min(1, (od - 0.3) / 0.5);
+    if (showS) { const key = this._nearTrees.length + ':' + (this._nearTrees[0] ? this._nearTrees[0].x : 0); if (key !== this._shTree) { this._shTree = key; this._fillShafts(this._nearTrees); } }
 
     // ---- folhas caindo
     const showL = od > 0.3 && lv > 1;

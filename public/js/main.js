@@ -11,6 +11,7 @@ import { createPickups } from './pickups.js';
 import { createIcons } from './icons.js';
 import { Effects } from './effects.js';
 import { Ambient } from './ambient.js';
+import { DepthOfField } from './dof.js';
 import { GameAudio } from './audio.js';
 import { Input } from './input.js';
 import { HudLayout } from './hudlayout.js';
@@ -65,6 +66,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: !COARSE, powerPref
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
+let dof = null;
+try { dof = new DepthOfField(renderer, { samples: COARSE ? 0 : 4 }); } catch (e) { dof = null; }
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;   // PCF com raio: da para variar a maciez por pixel (abaixo)
 // oclusao de ambiente (cantinhos escuros): o pe de paredes e objetos, perto do chao, escurece; chao e tetos (normal vertical) ficam de fora
@@ -2272,12 +2275,18 @@ function frame(now) {
       if (mirrorOn) { try { rv.render(renderer, scene, camera, qualityName === 'alta' ? 1 : 2); } catch (err) { rv.mesh.visible = true; } } else rv.mesh.visible = true;
     }
   }
-  renderer.render(scene, camera);
+  {
+    const dofWant = !!dof && !leve && qualityName !== 'baixa' && state.outdoor > 0.05;
+    const fd = Math.hypot(camera.position.x - player.x, camera.position.y - (player.y + 1.0), camera.position.z - player.z);
+    let drawn = false;
+    if (dof) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
+    if (!drawn) { renderer.setRenderTarget(null); renderer.render(scene, camera); }
+  }
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v46';
+    if (el) el.textContent = fps + ' fps · v47';
     if (state.started && !state.paused && !drop.phase) {
       adaptT += 1;
       const prev = resScale;

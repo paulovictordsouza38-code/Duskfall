@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createTextureLib } from './textures.js';
 import { buildWorld, buildEnvironment, ROOM, SPAWN } from './world.js';
 import { Character, wrapAngle } from './character.js';
-import { SoldadoSkin, DIVE, SKIN_NAMES } from './soldado.js';
+import { SoldadoSkin, DIVE } from './soldado.js';
 import { createUSP, createMP40 } from './weapons3d.js';
 import { GUN_BUILDERS } from './guns.js';
 import { createPickups } from './pickups.js';
@@ -47,7 +47,7 @@ const TP_FOV = 66;
 // ------------------------------------------------------------------ qualidade
 const MOBILE_GPU = matchMedia('(pointer: coarse)').matches;
 const Q = { pixel: MOBILE_GPU ? 1.0 : 1.25, shadows: 2, shadowSize: 1024, tex: 512, lights: 3 };   // qualidade unica (a mais alta); a resolucao dinamica cuida do fps
-let resScale = 1, resScaleCap = 1, adaptT = 0;        // resolucao dinamica: cai sozinha quando o fps cai e volta quando sobra folga
+let resScale = MOBILE_GPU ? 0.85 : 1, resScaleCap = 1, adaptT = 0, lowN = 0;        // resolucao dinamica: cai sozinha quando o fps cai e volta quando sobra folga
 
 // ------------------------------------------------------------------ renderizador
 const canvas = $('game');
@@ -185,6 +185,14 @@ try {
 } catch (err) { console.warn('fusao do cenario ignorada:', err); }
 
 function pixelNow() { return Math.min(devicePixelRatio || 1, Q.pixel) * resScale; }
+// governador de desempenho (automatico, sem botoes): 0 tudo | 1 sem desfoque de fundo/movimento | 2 sem pos-processamento, agua simples, menos vegetacao | 3 sem sombras animadas/vegetacao
+let perf = MOBILE_GPU ? 2 : 0;
+try { const sv = parseInt(localStorage.getItem('dusk_perf') || '', 10); if (sv >= 0 && sv <= 3) perf = Math.max(perf, sv); } catch (e) { /* sem storage */ }
+function applyPerf() {
+  ambient.setLevel(perf >= 3 ? 0 : perf >= 2 ? 1 : 2);
+  scenery.setVegetation(perf >= 3 ? 0 : perf >= 2 ? 1 : 2);
+  try { localStorage.setItem('dusk_perf', String(perf)); } catch (e) { /* ignora */ }
+}
 function applyQuality() {
   renderer.setPixelRatio(pixelNow());
   renderer.shadowMap.enabled = true;
@@ -196,8 +204,7 @@ function applyQuality() {
   fx.setLite(false);
   try { explosives.smokeCount = 24; } catch (e) { /* ainda nao criado */ }
   if (character.skin) character.skin.setShadows(true);
-  ambient.setLevel(2);
-  scenery.setVegetation(2);
+  applyPerf();
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   resize();
 }
@@ -227,13 +234,13 @@ function pset(k, v) {
   if (/^duskfall_/.test(k)) { try { document.cookie = 'df_' + k + '=' + encodeURIComponent(v) + '; max-age=315360000; path=/; SameSite=Lax'; } catch (e) { /* sem cookie */ } }
 }
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* ok */ }
-let skinSel = pget('duskfall_skin', '0') === '1' ? 1 : 0;
+const skinSel = 0;               // personagem unico: Operador Tatico (preto)
 
 // ------------------------------------------------------------------ personagem e armas
 const character = new Character(lib);
 scene.add(character.root);
 try {
-  if (typeof Image !== 'undefined' && !/[?&]procedural/.test(location.search)) character.attachSkin(new SoldadoSkin(skinSel));
+  if (typeof Image !== 'undefined' && !/[?&]procedural/.test(location.search)) character.attachSkin(new SoldadoSkin(0));
 } catch (err) { console.warn('Operador com esqueleto indisponivel, usando o procedural:', err); }
 const rigs = {};
 for (const id of WEAPON_IDS) rigs[id] = id === 'usp' ? createUSP(lib) : id === 'mp40' ? createMP40(lib) : GUN_BUILDERS[id](lib);
@@ -731,6 +738,23 @@ dropBtn.style.cssText = 'position:fixed;z-index:6;right:calc(24px + env(safe-are
 document.body.appendChild(dropBtn);
 dropBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); input.actions.push('dropbtn'); });
 const FOG0 = { near: scene.fog.near, far: scene.fog.far };
+// ---- helicoptero de passagem: de vez em quando cruza o mapa la no alto (so enfeite, som baixinho)
+const flyby = { t: 30 + Math.random() * 25, on: false, x: 0, y: 130, z: 0, dx: 0, dz: 0, run: 0 };
+function updateFlyby(dt) {
+  if (!state.started) { if (flyby.on) { flyby.on = false; flyby.t = 40; heli.show(false); } return; }
+  if (state.paused) return;
+  if (!flyby.on) {
+    flyby.t -= dt; if (flyby.t > 0 || !heli.ready) return;
+    const a = Math.random() * Math.PI * 2, tx = (Math.random() - 0.5) * 160, tz = -165 + (Math.random() - 0.5) * 160;
+    flyby.x = tx + Math.cos(a) * 650; flyby.z = tz + Math.sin(a) * 650; flyby.y = 110 + Math.random() * 50;
+    const l = Math.hypot(tx - flyby.x, tz - flyby.z); flyby.dx = (tx - flyby.x) / l; flyby.dz = (tz - flyby.z) / l; flyby.run = 0; flyby.on = true;
+    heli.root.traverse((o) => { o.castShadow = false; o.receiveShadow = false; });
+    heli.root.rotation.y = Math.atan2(-flyby.dx, -flyby.dz); heli.show(true);
+  }
+  const sp = 36 * dt; flyby.x += flyby.dx * sp; flyby.z += flyby.dz * sp; flyby.run += sp;
+  heli.set(flyby.x, flyby.y, flyby.z); heli.update(dt);
+  if (flyby.run > 1300) { flyby.on = false; flyby.t = 70 + Math.random() * 90; heli.show(false); }
+}
 function showDropBtn() {
   const t = drop.phase === 'heli' ? 'PULAR' : drop.phase === 'fall' ? 'ABRIR PARAQUEDAS' : '';
   dropBtn.style.display = t ? 'block' : 'none'; dropBtn.textContent = t;
@@ -1057,13 +1081,13 @@ function restart() {
   state.aimBlend = 0; state.slide = 0; state.recoilVis = 0;
   state.crouch = false; state.crouchK = 0; state.prone = false; state.proneK = 0; state.alignK = 1; state.grounded = true; state.airK = 0; input.runToggle = false; $('btnRun').classList.remove('on');
   audio.restart();
-  beginDrop();
+  endDrop();                                     // sem helicoptero/paraquedas: a partida comeca direto na sala
   toast('PARTIDA REINICIADA');
   updateHud();
 }
 
 const store = { get: pget, set: pset };
-const SCREENS = ['lobby', 'friends', 'chars', 'settings', 'pause', 'account', 'pack', 'results'];
+const SCREENS = ['lobby', 'friends', 'settings', 'pause', 'account', 'pack', 'results'];
 function showScreen(id) {
   for (const n of SCREENS) $(n).classList.toggle('show', n === id);
   document.body.classList.toggle('lobbyMode', !state.started);
@@ -1232,7 +1256,6 @@ $('btnRename').addEventListener('click', () => {
 function onAuthOk(m) {
   authed = true; guest = false;
   userName = m.name; store.set('duskfall_name', userName); store.set('duskfall_token', m.token);
-  if ((m.skin | 0) !== skinSel) { skinSel = m.skin | 0; store.set('duskfall_skin', String(skinSel)); try { character.attachSkin(new SoldadoSkin(skinSel)); character.skin.setShadows(renderer.shadowMap.enabled); } catch (err) { console.warn(err); } renderChars(); }
   if (Array.isArray(m.friends) && m.friends.length) { friends = m.friends.slice(); store.set('duskfall_friends', JSON.stringify(friends)); }
   else if (friends.length) net.send({ t: 'prefs', friends });          // 1a vez: sobe os amigos que ja estavam neste aparelho
   showUser(); renderFriends();
@@ -1456,29 +1479,6 @@ function openSettings() { settingsFrom = state.started ? 'pause' : 'lobby'; show
 $('btnSettings').addEventListener('click', openSettings);
 $('btnSettings2').addEventListener('click', openSettings);
 $('btnSettingsBack').addEventListener('click', () => showScreen(settingsFrom === 'pause' && state.started ? 'pause' : 'lobby'));
-$('btnChars').addEventListener('click', () => showScreen('chars'));
-function renderChars() {
-  const L = $('charList');
-  L.textContent = '';
-  SKIN_NAMES.forEach((nm, i) => {
-    const d = document.createElement('div');
-    d.className = 'charTile' + (i === skinSel ? ' on' : '');
-    d.innerHTML = '<b></b><span></span>';
-    d.firstChild.textContent = nm;
-    d.lastChild.textContent = i === skinSel ? 'Selecionado' : 'Toque para escolher';
-    d.addEventListener('click', () => {
-      if (i === skinSel) return;
-      skinSel = i;
-      store.set('duskfall_skin', String(i));
-      try { character.attachSkin(new SoldadoSkin(i)); character.skin.setShadows(renderer.shadowMap.enabled); } catch (err) { console.warn(err); }
-      if (net.state().connected && authed) net.send({ t: 'prefs', skin: skinSel });
-      renderChars();
-    });
-    L.appendChild(d);
-  });
-}
-renderChars();
-$('btnCharsBack').addEventListener('click', () => showScreen('lobby'));
 $('btnLobby').addEventListener('click', toLobby);
 
 input.onUnlock = () => { if (state.started && !state.paused && !input.touch) setPaused(true); };
@@ -1727,7 +1727,7 @@ function update(dt) {
   }
   const dead = match.dead;
   const dropOn = drop.phase !== null;
-  if (heli.root.visible) drop.ht += dt;
+  updateFlyby(dt);
   if (dropOn) { input.fire = false; input.aim = false; input.takeFirePressed(); state.gelMode = false; state.alignK = 1; }
   if (dead) { input.fire = false; input.aim = false; input.takeFirePressed(); }
   vitals.update(dt);
@@ -2029,17 +2029,12 @@ function update(dt) {
   world.update(dt, state.time);
   fx.update(dt);
   ambient.update(dt, { px: player.x, py: player.y, pz: player.z, vx: player.vx, vz: player.vz, speed: Math.hypot(player.vx, player.vz), grounded: state.grounded && !drop.phase, od: state.outdoor, started: true, scalePx: ambScale(), trees: scenery.trees });
-  heli.update(dt);
   {
-    let rv = 0;
-    if (heli.root.visible && !state.paused) {
-      rv = 0.3 + 0.5 * Math.exp(-Math.max(0, camera.position.distanceTo(heli.root.position) - 20) / 150);   // toca sempre; so fica um pouco mais baixo longe
-      // depois do pulo o som cai de forma continua com a altura e ja esta em silencio ao tocar o chao
-      if (drop.jumped) { const agl = (drop.phase === 'fall' || drop.phase === 'chute') ? player.y - groundHeight(player.x, player.z, player.y, world.colliders) : 0; const f = Math.min(1, Math.max(0, agl / drop.agl0)); rv = f < 0.04 ? 0 : rv * f; }
-    }
-    if (Math.abs(rv - (drop.rv || 0)) > 0.02 || (rv === 0 && drop.rv) || (rv > 0 && !drop.rvOk)) { drop.rvOk = audio.rotor(rv) && rv > 0; drop.rv = rv; }
+    let rv = 0;                                                     // helicoptero de passagem: som baixinho, some com a distancia
+    if (flyby.on && !state.paused) rv = 0.16 * Math.exp(-Math.max(0, camera.position.distanceTo(heli.root.position) - 80) / 240) * (0.4 + 0.6 * state.outdoor);
+    if (rv < 0.012) rv = 0;
+    if (Math.abs(rv - (drop.rv || 0)) > 0.01 || (rv === 0 && drop.rv) || (rv > 0 && !drop.rvOk)) { drop.rvOk = audio.rotor(rv) && rv > 0; drop.rv = rv; }
   }
-  if (heli.root.visible) { const hp = heliAt(drop.ht); heli.set(hp.x, hp.y, hp.z); if (hp.z < DROP.HELI_Z1 - 600 && !dropOn) heli.show(false); }
 
   // ---- HUD
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) hud.toast.classList.remove('show'); }
@@ -2232,32 +2227,35 @@ function frame(now) {
   const portrait = input.touch && window.innerHeight > window.innerWidth;
   if (state.started && !state.paused) { if (!portrait) { update(dt); drawRadar(dt); } }
   else if (!state.started) lobbyScene(dt);
-  scenery.update(camera, state.started && !state.paused ? dt : 0);
+  scenery.root.visible = state.started;        // no lobby so existe a sala: o mundo aberto nem e desenhado
+  if (state.started) scenery.update(camera, state.paused ? 0 : dt);
   shadowTick++;
-  if (renderer.shadowMap.enabled && (shadowTick % 4 === 0) && !(drop.phase && player.y > 25)) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = state.outdoor > 0.05; }   // la no alto nao ha sombra para ver
+  if (renderer.shadowMap.enabled && (shadowTick % (perf >= 3 ? 10 : 4) === 0) && !(drop.phase && player.y > 25)) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = state.outdoor > 0.05; }   // la no alto nao ha sombra para ver
   { // reflexo planar do rio (espelho): so quando a agua esta a vista, ao ar livre e fora do modo leve; senao agua escura simples
     const rv = scenery.water && scenery.water.river;
     if (rv) {
-      const mirrorOn = state.outdoor > 0.4;
+      const mirrorOn = state.started && perf < 2 && state.outdoor > 0.4;
       rv.uniforms.uMirror.value = mirrorOn ? 0.22 : 0.0;
       if (mirrorOn) { try { rv.render(renderer, scene, camera, 2); } catch (err) { rv.mesh.visible = true; } } else rv.mesh.visible = true;   // reflexo/refracao a cada 2 quadros, nunca no mesmo quadro da sombra: sem picos
     }
   }
   {
-    const dofWant = !!dof && state.outdoor > 0.05;
+    const dofWant = !!dof && state.started && perf < 1 && state.outdoor > 0.05;
     const fd = Math.hypot(camera.position.x - player.x, camera.position.y - (player.y + 1.0), camera.position.z - player.z);
     let drawn = false;
-    if (dof) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt, dofWant && state.started && !state.paused && !drop.phase ? Math.max(0, Math.min(1, (player.speed - WALK * 1.15) / (RUN - WALK * 1.15))) : 0, true); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
+    if (dof && state.started && perf < 2) { try { drawn = dof.render(scene, camera, dofWant && fd > 1.6, fd, dt, dofWant && state.started && !state.paused && !drop.phase ? Math.max(0, Math.min(1, (player.speed - WALK * 1.15) / (RUN - WALK * 1.15))) : 0, true); } catch (err) { dof = null; renderer.setRenderTarget(null); } }
     if (!drawn) { renderer.setRenderTarget(null); renderer.render(scene, camera); }
   }
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v50';
-    if (state.started && !state.paused && !drop.phase) {
+    if (el) el.textContent = fps + ' fps · v51 · P' + perf;
+    if (!state.paused) {
       adaptT += 1;
       const prev = resScale;
+      if (fps < 38) lowN++; else lowN = 0;
+      if (lowN >= 3 && perf < 3 && resScale <= 0.7) { perf++; lowN = 0; resScale = Math.min(1, resScale + 0.15); applyPerf(); applyRes(); }      // ja na resolucao minima e ainda lento: tira efeitos
       if (fps < 46 && resScale > 0.55 && adaptT >= 2) { resScaleCap = resScale - 0.05; resScale = Math.max(0.55, resScale - 0.1); adaptT = 0; }
       else if (fps >= 58 && resScale < Math.min(1, resScaleCap) && adaptT >= 12) { resScale = Math.min(Math.min(1, resScaleCap), resScale + 0.05); adaptT = 0; }   // sobe devagar e nunca volta ao nivel que travou
       if (resScale !== prev) applyRes();
@@ -2287,7 +2285,7 @@ function init() {
 }
 
 // expoe para depuracao e testes no navegador
-window.__sala = { drop, dropAction, heli, net, online, vitals, pack, match, bots, explosives, scene, camera, renderer, world, character, loadout, stats, player, view, state, shoot, restart, switchWeapon, input, audio, pickups, loot: { entries: () => lootEntries, take: (i) => takeLoot(lootEntries[i]), el: lootEl } };
+window.__sala = { flyby, drop, dropAction, heli, net, online, vitals, pack, match, bots, explosives, scene, camera, renderer, world, character, loadout, stats, player, view, state, shoot, restart, switchWeapon, input, audio, pickups, loot: { entries: () => lootEntries, take: (i) => takeLoot(lootEntries[i]), el: lootEl } };
 
 try {
   init();

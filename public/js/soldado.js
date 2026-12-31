@@ -3,9 +3,8 @@
 // desenha o corpo definitivo por cima dele e liga as maos as empunhaduras da arma por IK.
 import * as THREE from 'three';
 import { SOLDADO, SOLDADO_TEX } from './soldado_data.js';
-import { SOLDADO2, SOLDADO2_TEX } from './soldado2_data.js';
-const KINDS = [{ S: SOLDADO, T: SOLDADO_TEX }, { S: SOLDADO2, T: SOLDADO2_TEX }];   // 0 = Operador Tatico, 1 = Sentinela Camuflado
-export const SKIN_NAMES = ['OPERADOR TÁTICO', 'SENTINELA CAMUFLADO'];
+const KINDS = [{ S: SOLDADO, T: SOLDADO_TEX }];   // personagem unico: Operador Tatico (preto)
+export const SKIN_NAMES = ['OPERADOR TÁTICO'];
 
 const SCALE = 0.96;                // modelo mede ~1.87 m; o jogo usa ~1.8 m
 const CLIP_SPEED = { walk: 1.29, run: 4.67 };   // m/s de cada clipe original (deslocamento da raiz / duracao)

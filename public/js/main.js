@@ -186,24 +186,28 @@ try {
 
 function pixelNow() { return Math.min(devicePixelRatio || 1, Q.pixel) * resScale; }
 // governador de desempenho (automatico, sem botoes): 0 tudo | 1 sem desfoque de fundo/movimento | 2 sem pos-processamento, agua simples, menos vegetacao | 3 sem sombras animadas/vegetacao
-let perf = MOBILE_GPU ? 2 : 0;
+let perf = MOBILE_GPU ? 3 : 0;
 try { const sv = parseInt(localStorage.getItem('dusk_perf') || '', 10); if (sv >= 0 && sv <= 3) perf = Math.max(perf, sv); } catch (e) { /* sem storage */ }
+let shadowsWere = null;
 function applyPerf() {
   ambient.setLevel(perf >= 3 ? 0 : perf >= 2 ? 1 : 2);
   scenery.setVegetation(perf >= 3 ? 0 : perf >= 2 ? 1 : 2);
+  const shOn = perf < 3;                                                  // P3 = sem sombras e 1 luz (o que o celular rodava antes)
+  renderer.shadowMap.enabled = shOn;
+  world.setShadowQuality(perf >= 3 ? 0 : perf >= 2 ? 1 : 2, Q.shadowSize);
+  world.setLightCount(perf >= 3 ? 1 : perf >= 2 ? 2 : 3);
+  fx.setLite(perf >= 3);
+  try { explosives.smokeCount = perf >= 3 ? 14 : 24; } catch (e) { /* ainda nao criado */ }
+  if (character.skin) character.skin.setShadows(perf < 2);
+  if (shadowsWere !== null && shadowsWere !== shOn) scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+  shadowsWere = shOn;
   try { localStorage.setItem('dusk_perf', String(perf)); } catch (e) { /* ignora */ }
 }
 function applyQuality() {
   renderer.setPixelRatio(pixelNow());
-  renderer.shadowMap.enabled = true;
-  world.setShadowQuality(Q.shadows, Q.shadowSize);
   sun.castShadow = true;
   const sunMap = MOBILE_GPU ? 1536 : 2048;
   if (sun.shadow.mapSize.x !== sunMap) { sun.shadow.mapSize.set(sunMap, sunMap); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  world.setLightCount(Q.lights);
-  fx.setLite(false);
-  try { explosives.smokeCount = 24; } catch (e) { /* ainda nao criado */ }
-  if (character.skin) character.skin.setShadows(true);
   applyPerf();
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   resize();
@@ -2250,7 +2254,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v51 · P' + perf;
+    if (el) el.textContent = fps + ' fps · v52 · P' + perf;
     if (!state.paused) {
       adaptT += 1;
       const prev = resScale;

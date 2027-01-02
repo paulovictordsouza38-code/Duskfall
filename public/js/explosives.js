@@ -239,7 +239,8 @@ export class Explosives {
     if (o.audio && o.audio.toxicBlast) o.audio.toxicBlast();
     if (o.shake) o.shake({ radius: 6 });
     const mat = new THREE.SpriteMaterial({ map: this.smokeTex, color: 0x86b8ee, transparent: true, depthWrite: false, opacity: 0, toneMapped: false });
-    const n = this.smokeCount, sprites = [];
+    const cam = o.camera ? o.camera.position : null;
+    const n = cam && Math.hypot(cam.x - x, cam.z - z) < 25 ? 24 : this.smokeCount, sprites = [];   // de perto a fumaca fica completa
     for (let i = 0; i < n; i++) {
       const ang = (i * 2.399963) + Math.random() * 0.5;            // espalha em espiral (cobre o raio todo)
       const rr = Math.sqrt((i + 0.5) / n) * TOXIC.radius * (0.7 + Math.random() * 0.3);

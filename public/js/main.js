@@ -19,6 +19,8 @@ import { Net } from './net.js';
 import { BotManager } from './bots.js';
 import { Online } from './online.js';
 import { mergeStaticMeshes } from './merge.js';
+import { createPerto } from './perto.js';
+import { Actor } from './actors.js';
 import { Explosives, EXPLOSIVE_STATS } from './explosives.js';
 import { Vitals, Backpack, shotDamage, HP_MAX, EP_MAX, USE_TIME, ITEM_CAP, ITEM_NAMES, fallDamage, explosionDamage } from './logic/combat.js';
 import { buildScenery } from './scenery.js';
@@ -184,13 +186,14 @@ try {
   console.info('cenario: malhas', mr.before, '->', mr.after);
 } catch (err) { console.warn('fusao do cenario ignorada:', err); }
 
+const perto = createPerto(scenery.root);
 function pixelNow() { return Math.min(devicePixelRatio || 1, Q.pixel) * resScale; }
 // governador de desempenho (automatico, sem botoes): 0 tudo | 1 sem desfoque de fundo/movimento | 2 sem pos-processamento, agua simples, menos vegetacao | 3 sem sombras animadas/vegetacao
 let perf = MOBILE_GPU ? 3 : 0;
 try { const sv = parseInt(localStorage.getItem('dusk_perf') || '', 10); if (sv >= 0 && sv <= 3) perf = Math.max(perf, sv); } catch (e) { /* sem storage */ }
 let shadowsWere = null;
 function applyPerf() {
-  ambient.setLevel(perf >= 3 ? 0 : perf >= 2 ? 1 : 2);
+  ambient.setLevel(perf >= 2 ? 1 : 2);   // poeira dos pes fica ate no modo leve
   scenery.setVegetation(perf >= 3 ? 0 : perf >= 2 ? 1 : 2);
   const shOn = perf < 3;                                                  // P3 = sem sombras e 1 luz (o que o celular rodava antes)
   renderer.shadowMap.enabled = shOn;
@@ -313,7 +316,7 @@ const LETHAL_H = (() => {
 })();
 
 const explosives = new Explosives({
-  scene, colliders: world.colliders, fx, audio, glowTex: makeGlowTex(),
+  scene, camera, colliders: world.colliders, fx, audio, glowTex: makeGlowTex(),
   onBlast: (b) => onBlast(b),
   onIce: (col) => onIce(col),
   shake: () => { shakeT = 0.45; },
@@ -2233,6 +2236,8 @@ function frame(now) {
   else if (!state.started) lobbyScene(dt);
   scenery.root.visible = state.started;        // no lobby so existe a sala: o mundo aberto nem e desenhado
   if (state.started) scenery.update(camera, state.paused ? 0 : dt);
+  perto.update(dt, camera.position, perf >= 3);
+  Actor.olho = perf >= 3 && !(state.aimBlend > 0.5 && loadout.zoom > 1) ? camera.position : null;   // na luneta aparece completo
   shadowTick++;
   if (renderer.shadowMap.enabled && (shadowTick % (perf >= 3 ? 10 : 4) === 0) && !(drop.phase && player.y > 25)) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = state.outdoor > 0.05; }   // la no alto nao ha sombra para ver
   { // reflexo planar do rio (espelho): so quando a agua esta a vista, ao ar livre e fora do modo leve; senao agua escura simples
@@ -2254,7 +2259,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v52 · P' + perf;
+    if (el) el.textContent = fps + ' fps · v53 · P' + perf;
     if (!state.paused) {
       adaptT += 1;
       const prev = resScale;

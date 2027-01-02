@@ -1090,7 +1090,8 @@ export function buildScenery(scene, lib, renderer) {
   function update(camera, dt = 0) {
     if (grassState.pump) grassState.pump(camera);
     for (const c of forestCells) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; const v = dx * dx + dz * dz < 400 * 400; if (c.tr.visible !== v) { c.tr.visible = v; c.cr.visible = v; } }
-    for (const c of grassState.chunks) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; const v = dx * dx + dz * dz < 78 * 78 && grassState.level > 0; if (c.im.visible !== v) c.im.visible = v; }
+    for (const c of grassState.chunks) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; let v = dx * dx + dz * dz < 78 * 78 && grassState.level > 0; if (grassState.level === 0) { v = Math.max(Math.abs(dx), Math.abs(dz)) < 20; c.im.count = Math.floor(c.total * 0.18); }   // modo leve: um pouco de capim so bem perto
+      if (c.im.visible !== v) c.im.visible = v; }
     sky.position.copy(camera.position);
     for (const c of casaGroups) { const dx = c.x - camera.position.x, dz = c.z - camera.position.z; const v = dx * dx + dz * dz < 110 * 110; if (c.grp.visible !== v) c.grp.visible = v; }
     sun.position.set(camera.position.x - 70, 22, camera.position.z - 210);

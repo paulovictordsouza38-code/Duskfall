@@ -33,7 +33,22 @@ function enemyMarker() {
   return m;
 }
 
+// boneco simples (poucos triangulos) para quem esta longe no modo leve
+let _boneco = null;
+function boneco() {
+  if (!_boneco) _boneco = {
+    mat: new THREE.MeshBasicMaterial({ color: 0x23262b }),
+    partes: [[0.16, 0.8, 0.2, -0.12, 0.4], [0.16, 0.8, 0.2, 0.12, 0.4], [0.52, 0.66, 0.3, 0, 1.13], [0.25, 0.27, 0.25, 0, 1.62]]
+      .map(([w, h, d, x, y]) => [new THREE.BoxGeometry(w, h, d), x, y]),
+  };
+  const g = new THREE.Group();
+  for (const [geo, x, y] of _boneco.partes) { const m = new THREE.Mesh(geo, _boneco.mat); m.position.set(x, y, 0); g.add(m); }
+  g.visible = false;
+  return g;
+}
+
 export class Actor {
+  static olho = null;   // posicao da camera quando o modo leve esta ligado; null = sempre completo
   /** @param {object} o { makeRig(id), shadows } */
   constructor(o) {
     this.o = o;
@@ -42,6 +57,8 @@ export class Actor {
     this.skin = new SoldadoSkin(o.kind || 0);
     this.skin.setShadows(!!o.shadows);
     this.root.add(this.skin.group);
+    this.longe = boneco();
+    this.root.add(this.longe);
     this.x = 0; this.y = 0; this.z = 0; this.yaw = 0; this.pitch = 0;
     this.speed = 0; this.crouch = 0;
     this.hp = 200; this.alive = true; this.team = 0; this.id = null; this.name = '';
@@ -103,7 +120,12 @@ export class Actor {
   }
 
   update(dt, t) {
+    const o = Actor.olho;
+    const longe = !!o && Math.hypot(o.x - this.x, o.z - this.z) > 24;
+    this.skin.group.visible = !longe;
+    this.longe.visible = longe;
     if (!this.alive) { this._dying(dt); return; }
+    if (longe) { this.longe.scale.y = 1 - 0.3 * (this.crouch || 0); this._placeWeapon(); if (this.marker) this.marker.position.y = 2.25; return; }
     this.skin.updateLite(dt, this.speed, { crouch: this.crouch });
     this._placeWeapon();
     if (this.marker) this.marker.position.y = 2.25 + Math.sin(t * 4 + this.x) * 0.05;

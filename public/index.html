@@ -166,6 +166,8 @@
   body.editing .sel { outline:3px solid #d9b300 !important; background-color:rgba(217,179,0,.18); }
   body.editing .topbtns { top:calc(64px + env(safe-area-inset-top)); }
 
+  #zoneLine { display:block; margin-top:2px; font-size:14px; font-weight:700; color:#8fd6ff; text-shadow:0 1px 3px #000; white-space:nowrap; letter-spacing:.06em; }
+  #zoneLine.out { color:#ff6a55; animation:blink 1s infinite; }
   /* lobby, menus e luneta */
   .scroll { overflow:auto; touch-action:pan-y; -webkit-overflow-scrolling:touch; max-height:calc(100vh - 190px); max-height:calc(100dvh - 190px); margin-bottom:12px; }
   .scroll * { touch-action:pan-y; }
@@ -278,7 +280,7 @@
     <div class="vbar"><i id="epFill"></i><b id="epTxt">EP 0</b></div>
     <div id="useBar"><div id="useFill"></div></div>
   </div>
-  <div id="matchInfo"><b id="mTime">10:00</b><br><span id="mKills"></span></div>
+  <div id="matchInfo"><b id="mTime">10:00</b><br><span id="mKills"></span><span id="zoneLine"></span></div>
   <div class="itemsBar" id="itemsBar"><span>🩹 <b id="nBand">0</b></span><span>✚ <b id="nMed">0</b></span><span>● <b id="nFrag">0</b></span><span>❄ <b id="nGel">0</b></span></div>
   <div id="hurt"></div>
   <div id="fps"></div>

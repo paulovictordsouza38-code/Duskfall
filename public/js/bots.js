@@ -43,7 +43,9 @@ export class BotManager {
   }
 
   _spawnPoint(avoid) {
-    const wps = this.o.waypoints;
+    let wps = this.o.waypoints;
+    const zn = this.zone;
+    if (zn) { const ok = wps.filter((w) => Math.hypot(w.x - zn.x, w.z - zn.z) < zn.r); if (ok.length) wps = ok; }
     for (let k = 0; k < 30; k++) {
       const w = wps[Math.floor(this.rand() * wps.length)];
       if (!avoid || Math.hypot(w.x - avoid.x, w.z - avoid.z) > 28) return w;
@@ -144,6 +146,7 @@ export class BotManager {
     if (!this.enabled) return;
     this.t += dt;
     const P = ctx.player;
+    this.zone = ctx.zone || null;
     for (const b of this.bots) {
       const ai = b.ai;
       if (!b.alive) {
@@ -153,6 +156,13 @@ export class BotManager {
         continue;
       }
       if (ai.drop) { this._dropStep(b, dt, ctx.heli, P); continue; }
+      // safe zone: fora dela o bot leva dano e corre de volta
+      const zn = this.zone, fora = !!zn && Math.hypot(b.x - zn.x, b.z - zn.z) > zn.r - 1;
+      if (fora) {
+        ai.zt = (ai.zt || 0) + dt;
+        if (ai.zt >= 1) { ai.zt = 0; b.hp -= zn.dps; if (b.hp <= 0) { b.die(); ai.respawn = 7; if (this.onDeath) this.onDeath(b); continue; } }
+        ai.goal = { x: zn.x, z: zn.z };
+      }
       const dxp = P.x - b.x, dzp = P.z - b.z;
       const dist = Math.hypot(dxp, dzp);
       const far = dist > 95;
@@ -171,7 +181,7 @@ export class BotManager {
           if (rayBoxes(_m.x, _m.y, _m.z, dir.x, dir.y, dir.z, L, this.o.colliders) === Infinity) ai.seenT = this.t;
         }
       }
-      const engaged = P.alive && this.t - ai.seenT < 1.2;
+      const engaged = !fora && P.alive && this.t - ai.seenT < 1.2;
       let moveX = 0, moveZ = 0, spd = 0;
       let targetYaw = b.yaw;
       if (engaged) {

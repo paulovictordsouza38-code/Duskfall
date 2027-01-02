@@ -21,6 +21,8 @@ import { Online } from './online.js';
 import { mergeStaticMeshes } from './merge.js';
 import { createPerto } from './perto.js';
 import { createVisao } from './visao.js';
+import { planZone, zoneAt, outsideBy } from './logic/zone.js';
+import { createZone3D } from './zone3d.js';
 import { spawnSpots, spawnFor } from './logic/spawn.js';
 import { Actor } from './actors.js';
 import { Explosives, EXPLOSIVE_STATS } from './explosives.js';
@@ -295,11 +297,36 @@ const WAIT_SECONDS = 30;      // espera na sala de treino
 let spots = null;
 /** leva o jogador para o lugar sorteado no mapa */
 function goToSpot(spot, slot) {
-  if (!spots) spots = spawnSpots(wps);
-  const p = spawnFor(spots, spot, slot);
+  if (!spots) spots = spawnSpots(wps.filter((w) => w.z < ROOM.minZ - 3));   // nunca cai dentro da sala
+  let p = spawnFor(spots, spot, slot);
+  if (zone.now && outsideBy(zone.now, p.x, p.z) > 0) p = { ...pickInZone() };   // quem entra tarde cai dentro da zona
   resolveMovement(p, PLAYER_RADIUS, world.colliders, 4, groundHeight(p.x, p.z, 0, world.colliders));
   player.x = p.x; player.z = p.z; player.y = groundHeight(p.x, p.z, 0, world.colliders); player.vx = player.vz = player.vy = 0;
   view.yaw = player.hipsYaw = Math.atan2(p.x, p.z + 90); view.pitch = 0;   // olhando para o meio do mapa
+}
+// ---- safe zone
+const zone = { plan: null, seed: 0, now: null, tick: 0, netT: -9e9, out: 0 };
+const zone3d = createZone3D(scene);
+function newZone(seed) { zone.seed = seed; zone.plan = planZone(seed); zone.now = null; zone.out = 0; }
+/** um ponto do mapa dentro da area segura */
+function pickInZone() {
+  const ok = wps.filter((w) => w.z < ROOM.minZ - 3 && (!zone.now || outsideBy(zone.now, w.x, w.z) === 0));
+  if (ok.length) return ok[Math.floor(Math.random() * ok.length)];
+  return { x: zone.now.x, z: zone.now.z };
+}
+function updateZone(dt) {
+  if (!match.active || match.waiting || !zone.plan) { zone.now = null; zone.out = 0; return; }
+  zone.now = zoneAt(zone.plan, MATCH_SECONDS - match.time);
+  zone.out = outsideBy(zone.now, player.x, player.z);
+  if (performance.now() - zone.netT < 3500) return;           // online: o dano vem do servidor
+  zone.tick += dt;
+  if (zone.tick >= 1) { zone.tick = 0; if (zone.out > 0) zoneDamage(zone.now.dps); }
+}
+function zoneDamage(dmg) {
+  if (match.dead || !match.active || match.waiting || !(dmg > 0)) return;
+  lastAttacker = 'zone';
+  hurtT = 0.6; audio.hurt();
+  if (vitals.damage(dmg)) killPlayer();
 }
 /** fim da espera: armas e vida zeradas, todos para o mapa */
 function startBattle() {
@@ -307,6 +334,7 @@ function startBattle() {
   match.waiting = false;
   restart();
   match.time = time; match.spot = spot; match.slot = slot;
+  zone.now = zone.plan ? zoneAt(zone.plan, MATCH_SECONDS - time) : null;
   goToSpot(spot, slot);
   if (match.mode === 'solo' && !(online.active && online.enemyCount)) bots.start(player);
   toast('A PARTIDA COMEÇOU!');
@@ -459,6 +487,7 @@ function onIce(col) {
 }
 function hurtPlayer(dmg) {
   if (match.dead || !match.active || match.waiting || dmg <= 0) return;
+  if (lastAttacker === 'zone') lastAttacker = null;
   const died = vitals.damage(dmg * DAMAGE_TAKEN);
   audio.hurt();
   hurtT = 0.6;
@@ -737,7 +766,8 @@ function killPlayer() {
   if (online.active) net.send({ t: 'dead', by: lastAttacker });
 }
 function respawnPlayer() {
-  const w = wps[Math.floor(Math.random() * wps.length)];
+  const w = pickInZone();
+  lastAttacker = null;
   player.x = w.x; player.z = w.z; player.y = groundHeight(w.x, w.z, 0, world.colliders); player.vx = player.vz = player.vy = 0;
   vitals.reset(); pack.reset(); loadout.reset(); state.armed = true;
   prevWeaponIndex = -1; syncWeaponVisual();
@@ -1165,6 +1195,7 @@ function startGame(mode = 'solo') {
   bots.stop();                                   // os bots so entram quando a espera acaba
   match.waiting = true; match.goAt = performance.now() + WAIT_SECONDS * 1000;
   match.spot = Math.floor(Math.random() * 1000); match.slot = 0;
+  newZone(1 + Math.floor(Math.random() * 1e9)); zone.netT = -9e9;
   state.armed = true; syncWeaponVisual();        // treino nos alvos
   match.active = true;
   if (fsPref) enterFullscreen();
@@ -1181,7 +1212,7 @@ function resumeGame() {
   setPaused(false);
 }
 function toLobby() {
-  match.active = false; match.waiting = false;
+  match.active = false; match.waiting = false; zone.now = null;
   bots.stop();
   if (online.active) net.send({ t: 'unmatch' });
   online.clear();
@@ -1418,10 +1449,16 @@ net.on.msg = (m) => {
     online.begin(m);
     match.time = Math.max(1, (m.left - (m.wait || 0)) / 1000);
     match.spot = m.spot || 0; match.slot = m.slot || 0;
+    if (m.zseed) newZone(m.zseed);
     if (match.waiting) match.goAt = performance.now() + (m.wait || 0);
     else net.send({ t: 'ready' });                 // o servidor demorou: a partida local ja comecou
     if (m.mode !== 'solo' || m.teams > 1) bots.stop();
     if (m.mode !== 'solo') toast(m.mode === 'squad' ? 'SQUAD: EQUIPES CONTRA EQUIPES' : 'DUO: PARTIDA ONLINE');
+  } else if (m.t === 'zone') {
+    zone.netT = performance.now();
+    if (!match.waiting && m.el > 0) match.time = Math.max(1, MATCH_SECONDS - m.el);
+  } else if (m.t === 'zdmg') {
+    zoneDamage(Number(m.dmg) || 0);
   } else if (m.t === 'mjoin') {
     for (const p of m.players) online.add(p);
     if (m.teams > 1 && bots.enabled) { bots.stop(); toast('UM JOGADOR ENTROU — PARTIDA COMEÇOU!'); }
@@ -1435,7 +1472,7 @@ net.on.msg = (m) => {
   } else if (m.t === 'feed') {
     if (m.killer === online.you) { match.kills++; toast('INIMIGO ABATIDO'); }
     else if (m.victim === online.you) { /* eu morri */ }
-    else toast((m.kname || '?') + ' abateu ' + (m.vname || '?'));
+    else toast(m.zone ? (m.vname || '?') + ' morreu fora da zona' : (m.kname || '?') + ' abateu ' + (m.vname || '?'));
   } else if (m.t === 'ev') {
     const a = online.remotes.get(m.from);
     if (m.k === 'shot' && m.d && m.d.a) {
@@ -1730,6 +1767,13 @@ function updateCombatHud() {
   setText('bh', $('bHeal'), String(pack.n.bandage + pack.n.medkit)); setText('bf', $('bFrag'), String(pack.n.frag)); setText('bg', $('bGel'), String(pack.n.gel));
   const t = Math.max(0, Math.ceil(match.time));
   setText('mt', $('mTime'), Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+  const zn = zone.now;
+  if (zn) {
+    const clock = Math.floor(zn.left / 60) + ':' + String(Math.floor(zn.left % 60)).padStart(2, '0');
+    const what = zn.state === 'wait' ? 'FECHA EM ' + clock : zn.state === 'shrink' ? 'FECHANDO ' + clock : 'ZONA FINAL';
+    setText('zl', $('zoneLine'), 'ZONA ' + zn.phase + '/' + zone.plan.phases.length + '  •  ' + what + '  •  ' + (zone.out > 0 ? '⚠ FORA: ' + Math.ceil(zone.out) + ' m  −' + zn.dps + '/s' : '✔ SEGURO'));
+  } else setText('zl', $('zoneLine'), '');
+  setClass('zlo', $('zoneLine'), 'out', !!zn && zone.out > 0);
   setText('mk', $('mKills'), match.waiting ? 'SALA DE TREINO  •  COMEÇA EM ' + Math.max(0, Math.ceil((match.goAt - performance.now()) / 1000)) + ' s'
     : 'ABATES ' + match.kills + '  •  MORTES ' + match.deaths);
   const ub = $('useBar');
@@ -1766,6 +1810,7 @@ function update(dt) {
     if (match.waiting) {
       if (performance.now() >= match.goAt) startBattle();
     } else match.time -= dt;
+    updateZone(dt);
     if (match.time <= 0) { endMatch(); return; }
     if (match.dead) { match.deadT -= dt; $('deadSub').textContent = 'Voltando em ' + Math.ceil(Math.max(0, match.deadT)) + ' s'; if (match.deadT <= 0) respawnPlayer(); }
   }
@@ -1792,6 +1837,7 @@ function update(dt) {
   explosives.update(dt);
   bots.update(dt, {
     player: { x: player.x, y: player.y, z: player.z, alive: !dead, speed: player.speed }, time: state.time, heli: heliAt(drop.ht),
+    zone: zone.now,
     hitPlayer: (dmg, bot, zone) => { hurtPlayer(zone === 'cabeca' ? dmg * 2 : dmg); },
     tracer: (a, b) => fx.tracer(a, b),
     sound: (id, dist) => { if (dist < 40) farShot(id); },
@@ -2239,6 +2285,16 @@ function drawRadar(dt) {
     g.beginPath(); g.arc(px, py, rad, 0, Math.PI * 2); g.fill();
     g.globalAlpha = 1;
   };
+  // safe zone: borda atual (azul) e proximo circulo (branco)
+  if (zone.now) {
+    const ring = (c, col, w) => {
+      const dx = c.x - player.x, dz = c.z - player.z, k = (R - 5) / RADAR_RANGE;
+      g.strokeStyle = col; g.lineWidth = w;
+      g.beginPath(); g.arc(C + (dx * rx + dz * rz) * k, C - (dx * fx + dz * fz) * k, c.r * k, 0, Math.PI * 2); g.stroke();
+    };
+    ring(zone.now, '#4db8ff', 3);
+    if (zone.now.next) ring(zone.now.next, '#ffffff', 1.5);
+  }
   // amigos da equipe: sempre aparecem (verde)
   if (online.active) for (const a of online.remotes.values()) if (a.alive && a.team === online.team) dot(a.x, a.z, '#5cff8a', 3.2, false, 0.95);
   // inimigos: so aparecem enquanto atiram (vermelho, apagando)
@@ -2276,6 +2332,7 @@ function frame(now) {
   scenery.root.visible = state.started;        // no lobby so existe a sala: o mundo aberto nem e desenhado
   if (state.started) scenery.update(camera, state.paused ? 0 : dt);
   perto.update(dt, camera.position, perf >= 3);
+  zone3d.update(state.paused ? 0 : dt, state.started ? zone.now : null, renderer.domElement.height);
   Actor.olho = perf >= 3 && !(state.aimBlend > 0.5 && loadout.zoom > 1) ? camera.position : null;   // na luneta aparece completo
   if (state.started) {
     const atores = [];
@@ -2304,7 +2361,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v55 · P' + perf;
+    if (el) el.textContent = fps + ' fps · v56 · P' + perf;
     if (!state.paused) {
       adaptT += 1;
       const prev = resScale;
@@ -2340,7 +2397,7 @@ function init() {
 }
 
 // expoe para depuracao e testes no navegador
-window.__sala = { flyby, drop, dropAction, heli, net, online, vitals, pack, match, bots, explosives, scene, camera, renderer, world, character, loadout, stats, player, view, state, shoot, restart, switchWeapon, input, audio, pickups, loot: { entries: () => lootEntries, take: (i) => takeLoot(lootEntries[i]), el: lootEl } };
+window.__sala = { zone, flyby, drop, dropAction, heli, net, online, vitals, pack, match, bots, explosives, scene, camera, renderer, world, character, loadout, stats, player, view, state, shoot, restart, switchWeapon, input, audio, pickups, loot: { entries: () => lootEntries, take: (i) => takeLoot(lootEntries[i]), el: lootEl } };
 
 try {
   init();

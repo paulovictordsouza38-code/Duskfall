@@ -19,6 +19,8 @@ const MATCH_MAX = 40;                                  // jogadores por partida
 const MATCH_MS = 10 * 60 * 1000;                       // 10 minutos
 const WAIT_MS = Number(process.env.WAIT_MS ?? 30000);  // espera na sala de treino antes da partida
 const matches = new Map();                             // id -> partida
+let Zone = null;                                       // mesmas regras de zona do jogo (public/js/logic/zone.js)
+import('./public/js/logic/zone.js').then((z) => { Zone = z; }).catch((e) => console.error('zona:', e));
 const ROOM_IDLE_MS = 10 * 60 * 1000;
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';           // sem I e O (confundem com 1 e 0)
@@ -153,7 +155,7 @@ function joinMatch(mode, members, team) {
   for (const x of matches.values()) if (x.mode === mode && x.players.size + members.length <= MATCH_MAX && x.endsAt - Date.now() > 20000) { mt = x; break; }
   if (!mt) {
     mt = { id: 'M' + nextMatch++, mode, players: new Map(), startAt: Date.now() + WAIT_MS, endsAt: Date.now() + WAIT_MS + MATCH_MS,
-      seed: crypto.randomInt(1000), spots: new Map() };
+      seed: crypto.randomInt(1000), spots: new Map(), zseed: 1 + crypto.randomInt(1e9), zplan: null, zt: 0, beat: 0 };
     matches.set(mt.id, mt);
   }
   // quem entra com a partida ja andando tambem passa pela sala de treino
@@ -161,7 +163,7 @@ function joinMatch(mode, members, team) {
   if (!mt.spots.has(team)) mt.spots.set(team, mt.seed + mt.spots.size);   // cada time num lugar diferente
   for (const p of members) { p.match = mt; p.team = team; p.kills = 0; p.deaths = 0; p.st = null; p.goAt = goAt; mt.players.set(p.id, p); }
   const teams = new Set([...mt.players.values()].map((p) => p.team));
-  members.forEach((p, slot) => p.send({ t: 'match', id: mt.id, you: p.id, team, mode, left: mt.endsAt - now, wait: goAt - now, spot: mt.spots.get(team), slot, players: matchList(mt), teams: teams.size }));
+  members.forEach((p, slot) => p.send({ t: 'match', id: mt.id, you: p.id, team, mode, left: mt.endsAt - now, wait: goAt - now, zseed: mt.zseed, spot: mt.spots.get(team), slot, players: matchList(mt), teams: teams.size }));
   const others = [...mt.players.values()].filter((p) => !members.includes(p));
   for (const p of others) p.send({ t: 'mjoin', players: members.map((q) => ({ id: q.id, name: q.name, team, skin: q.skin | 0 })), teams: teams.size });
   return mt;
@@ -173,6 +175,17 @@ function leaveMatch(c) {
   mt.players.delete(c.id);
   if (mt.players.size === 0) { matches.delete(mt.id); return; }
   mbroadcast(mt, { t: 'mleft', id: c.id });
+}
+// o servidor decide quem esta fora da zona e quanto dano leva (1 vez por segundo)
+function zoneTick(mt, now) {
+  if (!Zone || now - mt.zt < 1000) return;
+  mt.zt = now;
+  const el = (now - mt.startAt) / 1000;
+  if (mt.beat++ % 2 === 0) mbroadcast(mt, { t: 'zone', el: Math.round(el * 10) / 10 });   // relogio da zona
+  if (el < 0) return;
+  if (!mt.zplan) mt.zplan = Zone.planZone(mt.zseed);
+  const z = Zone.zoneAt(mt.zplan, el);
+  for (const p of mt.players.values()) if (p.st && p.st.a && now >= p.goAt && Zone.outsideBy(z, p.st.x, p.st.z) > 0) p.send({ t: 'zdmg', dmg: z.dps });
 }
 function scores(mt) {
   return [...mt.players.values()].map((p) => ({ id: p.id, name: p.name, team: p.team, kills: p.kills, deaths: p.deaths })).sort((a, b) => b.kills - a.kills);
@@ -186,6 +199,7 @@ setInterval(() => {                                   // snapshots 10x por segun
       matches.delete(mt.id);
       continue;
     }
+    zoneTick(mt, now);
     if (mt.players.size < 2) continue;
     const snap = [];
     for (const p of mt.players.values()) if (p.st) snap.push({ id: p.id, ...p.st });
@@ -317,7 +331,7 @@ function handle(c, m) {
       c.deaths++;
       const k = c.match.players.get(String(m.by));
       if (k && k !== c && k.team !== c.team) k.kills++;
-      mbroadcast(c.match, { t: 'feed', victim: c.id, killer: k ? k.id : null, kills: k ? k.kills : 0, vname: c.name, kname: k ? k.name : '' });
+      mbroadcast(c.match, { t: 'feed', zone: m.by === 'zone', victim: c.id, killer: k ? k.id : null, kills: k ? k.kills : 0, vname: c.name, kname: k ? k.name : '' });
       break;
     }
     case 'relay': {   // passos seguintes: reenvia estado (posicao, tiro) para os outros da sala

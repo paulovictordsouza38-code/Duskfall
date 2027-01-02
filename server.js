@@ -17,6 +17,7 @@ const MAX_PLAYERS = 5;                                 // tamanho maximo de um g
 const PARTY_MAX = { solo: 1, duo: 2, squad: 5 };
 const MATCH_MAX = 40;                                  // jogadores por partida
 const MATCH_MS = 10 * 60 * 1000;                       // 10 minutos
+const WAIT_MS = Number(process.env.WAIT_MS ?? 30000);  // espera na sala de treino antes da partida
 const matches = new Map();                             // id -> partida
 const ROOM_IDLE_MS = 10 * 60 * 1000;
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -151,12 +152,16 @@ function joinMatch(mode, members, team) {
   let mt = null;
   for (const x of matches.values()) if (x.mode === mode && x.players.size + members.length <= MATCH_MAX && x.endsAt - Date.now() > 20000) { mt = x; break; }
   if (!mt) {
-    mt = { id: 'M' + nextMatch++, mode, players: new Map(), endsAt: Date.now() + MATCH_MS };
+    mt = { id: 'M' + nextMatch++, mode, players: new Map(), startAt: Date.now() + WAIT_MS, endsAt: Date.now() + WAIT_MS + MATCH_MS,
+      seed: crypto.randomInt(1000), spots: new Map() };
     matches.set(mt.id, mt);
   }
-  for (const p of members) { p.match = mt; p.team = team; p.kills = 0; p.deaths = 0; p.st = null; mt.players.set(p.id, p); }
+  // quem entra com a partida ja andando tambem passa pela sala de treino
+  const now = Date.now(), goAt = now < mt.startAt ? mt.startAt : now + WAIT_MS;
+  if (!mt.spots.has(team)) mt.spots.set(team, mt.seed + mt.spots.size);   // cada time num lugar diferente
+  for (const p of members) { p.match = mt; p.team = team; p.kills = 0; p.deaths = 0; p.st = null; p.goAt = goAt; mt.players.set(p.id, p); }
   const teams = new Set([...mt.players.values()].map((p) => p.team));
-  for (const p of members) p.send({ t: 'match', id: mt.id, you: p.id, team, mode, left: mt.endsAt - Date.now(), players: matchList(mt), teams: teams.size });
+  members.forEach((p, slot) => p.send({ t: 'match', id: mt.id, you: p.id, team, mode, left: mt.endsAt - now, wait: goAt - now, spot: mt.spots.get(team), slot, players: matchList(mt), teams: teams.size }));
   const others = [...mt.players.values()].filter((p) => !members.includes(p));
   for (const p of others) p.send({ t: 'mjoin', players: members.map((q) => ({ id: q.id, name: q.name, team, skin: q.skin | 0 })), teams: teams.size });
   return mt;
@@ -285,6 +290,7 @@ function handle(c, m) {
       break;
     }
     case 'unmatch': leaveMatch(c); break;
+    case 'ready': c.goAt = Math.min(c.goAt || 0, Date.now()); break;   // o aparelho ja tinha comecado quando o servidor respondeu
     case 'st': {      // estado do jogador (posicao, mira, arma)
       if (!c.match) break;
       const n = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : 0);
@@ -302,6 +308,7 @@ function handle(c, m) {
       const to = c.match.players.get(String(m.to));
       const dmg = Math.min(400, Math.max(0, Number(m.dmg) || 0));
       if (!to || to.team === c.team || !dmg) break;
+      if (Date.now() < c.goAt || Date.now() < to.goAt) break;   // na sala de treino ninguem toma dano
       to.send({ t: 'hit', from: c.id, dmg });
       break;
     }

@@ -83,6 +83,7 @@ export class Online {
       while (dyaw > Math.PI) dyaw -= 2 * Math.PI;
       while (dyaw < -Math.PI) dyaw += 2 * Math.PI;
       if (a.alive) {
+        if (Math.hypot(s.x - a.x, s.z - a.z) > 12) a.place(s.x, s.y, s.z, s.yaw);   // mudou de lugar: aparece la, sem deslizar
         a.place(a.x + (s.x - a.x) * k, a.y + (s.y - a.y) * k, a.z + (s.z - a.z) * k, a.yaw + dyaw * k);
         a.speed = s.s; a.crouch = s.cr || 0;
         a.setWeapon(s.w || null);

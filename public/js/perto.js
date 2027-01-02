@@ -34,6 +34,12 @@ export function createPerto(root) {
   });
   let on = false, t = 0;
   return {
+    /** compila os materiais simples na carga, para nao travar no meio da partida */
+    aquecer(renderer, scene, camera) {
+      for (const e of list) e.o.material = e.lite;
+      try { renderer.compile(scene, camera); } catch (err) { /* sem pre-compilacao */ }
+      for (const e of list) e.o.material = e.full;
+    },
     update(dt, pos, leve) {
       t -= dt;
       if (leve === on && (!on || t > 0)) return;

@@ -36,6 +36,17 @@ const FRAG = `
   }
   void main() {
     vec2 r = ripple( vWorld.xz, uTime );
+    if ( uMirror < 0.01 ) {                       // modo leve: sem reflexo real; agua azul-esverdeada com ondas e brilho
+      vec3 Vl = normalize( cameraPosition - vWorld );
+      vec3 nl = normalize( vec3( r.x * 0.12, 1.0, r.y * 0.12 ) );
+      float f = pow( 1.0 - clamp( Vl.y, 0.0, 1.0 ), 3.0 );
+      vec3 cl = mix( vec3( 0.03, 0.17, 0.21 ), vec3( 0.42, 0.40, 0.46 ), f ) + vec3( 0.02, 0.05, 0.06 ) * ( r.x + r.y );
+      cl += uSunCol * pow( max( dot( nl, normalize( Vl + uSunDir ) ), 0.0 ), 120.0 ) * 1.5;
+      gl_FragColor = vec4( cl, 1.0 );
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      return;
+    }
     vec3 V = normalize( cameraPosition - vWorld );
     float k = 1.0 / max( vProj.w, 0.001 );
     vec2 uv = vProj.xy * k + r * 0.011;

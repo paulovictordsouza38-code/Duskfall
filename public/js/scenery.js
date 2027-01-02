@@ -302,7 +302,11 @@ export function buildScenery(scene, lib, renderer) {
     om.name = 'mundo'; om.userData.noMerge = true; om.userData.noAuto = true; om.userData.ground = true; om.frustumCulled = false;
     root.add(om);
     // alem da malha: chao plano (mesma cor/textura) para nunca aparecer vazio
-    const pg = new THREE.PlaneGeometry(40000, 40000, 1, 1); pg.rotateX(-Math.PI / 2);
+    // o plano tem um furo do tamanho do mundo: antes ele passava por cima do rio, das valas e das crateras
+    const ret = (ax, az, bx, bz, P) => { P.moveTo(ax, az); P.lineTo(bx, az); P.lineTo(bx, bz); P.lineTo(ax, bz); P.closePath(); return P; };
+    const forma = ret(-20000, -20000, 20000, 20000, new THREE.Shape());
+    forma.holes.push(ret(x0 + 1, -z1 + 1, x1 - 1, -z0 - 1, new THREE.Path()));
+    const pg = new THREE.ShapeGeometry(forma); pg.rotateX(-Math.PI / 2);
     const pu = pg.attributes.uv; for (let i = 0; i < pu.count; i++) pu.setXY(i, pg.attributes.position.getX(i) / 10.5, pg.attributes.position.getZ(i) / 10.5);
     const fp = new THREE.Mesh(pg, groundMat({ color: 0xa09a8a })); fp.position.set(0, -0.12, 0); fp.userData.ground = true; fp.userData.noMerge = true; fp.userData.noAuto = true; fp.frustumCulled = false;
     root.add(fp);
@@ -330,6 +334,7 @@ export function buildScenery(scene, lib, renderer) {
   const wetBump = wetSet.bumpMap.clone(); wetBump.needsUpdate = true;
   // asfalto molhado: rugosidade baixa (brilha com o sol), poças quase espelhadas; sem brilho proprio forte para o reflexo aparecer
   const mAsphalt = mat(0xffffff, wetT.map, 0.08, 0.22, 1, 0, null, 1, wetBump, 2, wetT.roughnessMap);
+  mAsphalt.polygonOffset = true; mAsphalt.polygonOffsetFactor = -2; mAsphalt.polygonOffsetUnits = -2;   // rua nao pisca contra o chao
   // o asfalto usa coordenadas de MUNDO (x,z): a textura nao estica nas ruas compridas, tem o mesmo tamanho em qualquer lugar
   mAsphalt.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
@@ -1088,7 +1093,7 @@ export function buildScenery(scene, lib, renderer) {
   // o ceu acompanha a camera (sem paralaxe); os elevadores de obra sobem e descem sozinhos
   let updateLightsRef = null;
   function update(camera, dt = 0) {
-    if (grassState.pump) grassState.pump(camera);
+    if (grassState.pump && grassState.level > 0) grassState.pump(camera);   // modo leve nao gera capim novo (evita engasgos)
     for (const c of forestCells) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; const v = dx * dx + dz * dz < 400 * 400; if (c.tr.visible !== v) { c.tr.visible = v; c.cr.visible = v; } }
     for (const c of grassState.chunks) { const dx = c.cx - camera.position.x, dz = c.cz - camera.position.z; let v = dx * dx + dz * dz < 78 * 78 && grassState.level > 0; if (grassState.level === 0) { v = Math.max(Math.abs(dx), Math.abs(dz)) < 20; c.im.count = Math.floor(c.total * 0.18); }   // modo leve: um pouco de capim so bem perto
       if (c.im.visible !== v) c.im.visible = v; }

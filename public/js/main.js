@@ -20,6 +20,7 @@ import { BotManager } from './bots.js';
 import { Online } from './online.js';
 import { mergeStaticMeshes } from './merge.js';
 import { createPerto } from './perto.js';
+import { createVisao } from './visao.js';
 import { Actor } from './actors.js';
 import { Explosives, EXPLOSIVE_STATS } from './explosives.js';
 import { Vitals, Backpack, shotDamage, HP_MAX, EP_MAX, USE_TIME, ITEM_CAP, ITEM_NAMES, fallDamage, explosionDamage } from './logic/combat.js';
@@ -87,7 +88,7 @@ renderer.shadowMap.autoUpdate = false; // sombras atualizadas sob controle (meno
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbcd9f2);
 scene.fog = new THREE.Fog(0xbcd9f2, 60, 320);   // dia de sol, ceu azul
-const camera = new THREE.PerspectiveCamera(TP_FOV, 1, 0.03, 700);
+const camera = new THREE.PerspectiveCamera(TP_FOV, 1, 0.12, 700);
 scene.add(camera);
 
 const lib = createTextureLib(renderer, { size: Q.tex });
@@ -186,6 +187,7 @@ try {
   console.info('cenario: malhas', mr.before, '->', mr.after);
 } catch (err) { console.warn('fusao do cenario ignorada:', err); }
 
+const visao = createVisao(scenery.root, [scenery.getDrumMesh && scenery.getDrumMesh()]);
 const perto = createPerto(scenery.root);
 function pixelNow() { return Math.min(devicePixelRatio || 1, Q.pixel) * resScale; }
 // governador de desempenho (automatico, sem botoes): 0 tudo | 1 sem desfoque de fundo/movimento | 2 sem pos-processamento, agua simples, menos vegetacao | 3 sem sombras animadas/vegetacao
@@ -2232,12 +2234,19 @@ function frame(now) {
   if (dt > 0.1) dt = 0.1;                       // ate 10 fps o jogo anda em tempo real (antes ficava em camera lenta)
   if (dt <= 0) return;
   const portrait = input.touch && window.innerHeight > window.innerWidth;
+  visao.restaurar();
   if (state.started && !state.paused) { if (!portrait) { update(dt); drawRadar(dt); } }
   else if (!state.started) lobbyScene(dt);
   scenery.root.visible = state.started;        // no lobby so existe a sala: o mundo aberto nem e desenhado
   if (state.started) scenery.update(camera, state.paused ? 0 : dt);
   perto.update(dt, camera.position, perf >= 3);
   Actor.olho = perf >= 3 && !(state.aimBlend > 0.5 && loadout.zoom > 1) ? camera.position : null;   // na luneta aparece completo
+  if (state.started) {
+    const atores = [];
+    if (bots.enabled) atores.push(...bots.bots);
+    if (online.active) atores.push(...online.remotes.values());
+    visao.update(dt, camera, perf >= 3, atores, world.colliders);
+  }
   shadowTick++;
   if (renderer.shadowMap.enabled && (shadowTick % (perf >= 3 ? 10 : 4) === 0) && !(drop.phase && player.y > 25)) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = state.outdoor > 0.05; }   // la no alto nao ha sombra para ver
   { // reflexo planar do rio (espelho): so quando a agua esta a vista, ao ar livre e fora do modo leve; senao agua escura simples
@@ -2259,7 +2268,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v53 · P' + perf;
+    if (el) el.textContent = fps + ' fps · v54 · P' + perf;
     if (!state.paused) {
       adaptT += 1;
       const prev = resScale;
@@ -2276,6 +2285,7 @@ function frame(now) {
 // ------------------------------------------------------------------ inicializacao
 function init() {
   applyQuality();
+  perto.aquecer(renderer, scene, camera);
   try { renderer.compile(scene, camera); } catch (e) { /* sem pre-compilacao */ }   // compila os shaders agora, nao no meio da partida (evita travadas)
   loadout.reset();
   syncWeaponVisual();

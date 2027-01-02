@@ -23,6 +23,7 @@ import { createPerto } from './perto.js';
 import { createVisao } from './visao.js';
 import { planZone, zoneAt, outsideBy } from './logic/zone.js';
 import { createZone3D } from './zone3d.js';
+import { createMapa } from './mapa.js';
 import { spawnSpots, spawnFor } from './logic/spawn.js';
 import { Actor } from './actors.js';
 import { Explosives, EXPLOSIVE_STATS } from './explosives.js';
@@ -307,6 +308,23 @@ function goToSpot(spot, slot) {
 // ---- safe zone
 const zone = { plan: null, seed: 0, now: null, tick: 0, netT: -9e9, out: 0 };
 const zone3d = createZone3D(scene);
+const mapa = createMapa($('mapa'), $('mapaBox'));
+$('btnMapa').addEventListener('pointerdown', (e) => { e.preventDefault(); mapa.show(!mapa.open); });
+$('mapaBox').addEventListener('pointerdown', (e) => { e.preventDefault(); mapa.show(false); });
+window.addEventListener('keydown', (e) => { if (e.code === 'KeyM' && state.started && e.target.tagName !== 'INPUT') mapa.show(!mapa.open); });
+/** avisos quando a zona muda de estado */
+function zoneEvents() {
+  const z = zone.now;
+  const key = z ? z.phase + z.state + !!z.next : '', out = !!z && zone.out > 0;
+  if (z && key !== zone.key) {
+    if (z.state === 'shrink') { audio.zone('fechando'); toast('A ZONA ESTÁ FECHANDO'); }
+    else if (z.state === 'wait' && z.next) { audio.zone('nova'); toast('NOVA ZONA NO MAPA'); }
+    else if (z.state === 'end') toast('ZONA FINAL');
+  }
+  if (out && !zone.wasOut) audio.zone('fora');
+  zone.key = key; zone.wasOut = out;
+  setClass('zfx', $('zonaFx'), 'on', out && !match.dead);
+}
 function newZone(seed) { zone.seed = seed; zone.plan = planZone(seed); zone.now = null; zone.out = 0; }
 /** um ponto do mapa dentro da area segura */
 function pickInZone() {
@@ -315,9 +333,10 @@ function pickInZone() {
   return { x: zone.now.x, z: zone.now.z };
 }
 function updateZone(dt) {
-  if (!match.active || match.waiting || !zone.plan) { zone.now = null; zone.out = 0; return; }
+  if (!match.active || match.waiting || !zone.plan) { zone.now = null; zone.out = 0; zoneEvents(); return; }
   zone.now = zoneAt(zone.plan, MATCH_SECONDS - match.time);
   zone.out = outsideBy(zone.now, player.x, player.z);
+  zoneEvents();
   if (performance.now() - zone.netT < 3500) return;           // online: o dano vem do servidor
   zone.tick += dt;
   if (zone.tick >= 1) { zone.tick = 0; if (zone.out > 0) zoneDamage(zone.now.dps); }
@@ -1212,7 +1231,7 @@ function resumeGame() {
   setPaused(false);
 }
 function toLobby() {
-  match.active = false; match.waiting = false; zone.now = null;
+  match.active = false; match.waiting = false; zone.now = null; mapa.show(false); $('zonaFx').classList.remove('on'); zone.key = '';
   bots.stop();
   if (online.active) net.send({ t: 'unmatch' });
   online.clear();
@@ -2332,6 +2351,7 @@ function frame(now) {
   scenery.root.visible = state.started;        // no lobby so existe a sala: o mundo aberto nem e desenhado
   if (state.started) scenery.update(camera, state.paused ? 0 : dt);
   perto.update(dt, camera.position, perf >= 3);
+  mapa.update(dt, zone.now, { x: player.x, z: player.z, yaw: view.yaw }, online.active ? [...online.remotes.values()].filter((a) => a.alive && a.team === online.team) : []);
   zone3d.update(state.paused ? 0 : dt, state.started ? zone.now : null, renderer.domElement.height);
   Actor.olho = perf >= 3 && !(state.aimBlend > 0.5 && loadout.zoom > 1) ? camera.position : null;   // na luneta aparece completo
   if (state.started) {
@@ -2361,7 +2381,7 @@ function frame(now) {
   if (fpsAcc > 1) {
     const fps = Math.round(fpsN / fpsAcc);
     const el = $('fps');
-    if (el) el.textContent = fps + ' fps · v56 · P' + perf;
+    if (el) el.textContent = fps + ' fps · v57 · P' + perf;
     if (!state.paused) {
       adaptT += 1;
       const prev = resScale;

@@ -256,6 +256,17 @@ export class GameAudio {
     this._tone({ when: 0.12, f0: 660, f1: 880, dur: 0.16, gain: 0.12, type: 'triangle', rev: 0.2 });
   }
 
+  /** alertas da safe zone: 'nova' (bipe duplo), 'fora' (bipes graves), 'fechando' (sirene) */
+  zone(kind) {
+    if (!this.ready) return;
+    if (kind === 'nova') { for (const w of [0, 0.18]) this._tone({ when: w, f0: 880, f1: 880, dur: 0.12, gain: 0.25, type: 'triangle', rev: 0.3 }); return; }
+    if (kind === 'fora') { for (const w of [0, 0.22, 0.44]) this._tone({ when: w, f0: 300, f1: 220, dur: 0.14, gain: 0.35, type: 'square', rev: 0.1 }); return; }
+    for (let i = 0; i < 3; i++) {
+      this._tone({ when: i * 0.9, f0: 380, f1: 760, dur: 0.45, gain: 0.2, type: 'sawtooth', rev: 0.5 });
+      this._tone({ when: i * 0.9 + 0.45, f0: 760, f1: 380, dur: 0.45, gain: 0.2, type: 'sawtooth', rev: 0.5 });
+    }
+  }
+
   hurt() {
     if (!this.ready) return;
     const nowT = this.ctx.currentTime;

@@ -168,6 +168,13 @@
 
   #zoneLine { display:block; margin-top:2px; font-size:14px; font-weight:700; color:#8fd6ff; text-shadow:0 1px 3px #000; white-space:nowrap; letter-spacing:.06em; }
   #zoneLine.out { color:#ff6a55; animation:blink 1s infinite; }
+  #mapaBox { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:8; display:none; flex-direction:column; align-items:center; gap:4px; padding:6px; background:rgba(8,10,12,.9); border:1px solid var(--line); border-left:3px solid var(--acc); font-size:12px; color:var(--dim); pointer-events:auto; }
+  #mapaBox.on { display:flex; }
+  #mapa { height:min(80vh, 520px); width:auto; display:block; }
+  #zonaFx { position:fixed; inset:0; z-index:1; pointer-events:none; display:none; background:radial-gradient(ellipse at center, transparent 45%, rgba(110,50,220,.55) 100%); }
+  #zonaFx.on { display:block; animation:zpulse 1.2s ease-in-out infinite; }
+  @keyframes zpulse { 50% { opacity:.45; } }
+  body.lobbyMode #mapaBox, body.lobbyMode #zonaFx { display:none; }
   /* lobby, menus e luneta */
   .scroll { overflow:auto; touch-action:pan-y; -webkit-overflow-scrolling:touch; max-height:calc(100vh - 190px); max-height:calc(100dvh - 190px); margin-bottom:12px; }
   .scroll * { touch-action:pan-y; }
@@ -289,9 +296,13 @@
 <div id="dead"><div>ELIMINADO</div><small id="deadSub"></small></div>
 
 <div class="topbtns" id="topbtns">
+  <button class="tbtn" id="btnMapa" type="button" aria-label="Mapa" title="Mapa (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg></button>
   <button class="tbtn" id="btnRestartTop" type="button" aria-label="Reiniciar treino" title="Reiniciar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4.6h-4.6"/></svg></button>
   <button class="tbtn" id="btnPauseTop" type="button" aria-label="Pausar" title="Pausar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke-width="2.6"/></svg></button>
 </div>
+
+<div id="zonaFx"></div>
+<div id="mapaBox"><canvas id="mapa"></canvas><div>TOQUE NO MAPA PARA FECHAR</div></div>
 
 <div id="touchUI">
   <div id="lookZone"></div>

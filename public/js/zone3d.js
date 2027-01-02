@@ -1,6 +1,5 @@
-// Visual da safe zone: cupula de energia, anel no chao (acompanha o terreno), proximo circulo e particulas.
+// Visual da safe zone: cupula de energia, raios e particulas. Nenhuma linha no chao.
 import * as THREE from 'three';
-import { terrainHeight } from './logic/terrain.js';
 
 const VERT = `
   varying vec3 vW; varying vec3 vN; varying vec3 vL;
@@ -21,11 +20,18 @@ const FRAG = `
     float w1 = sin( s * 0.32 + sin( h * 0.21 - uTime * 0.9 ) * 2.4 + uTime * 0.7 );
     float w2 = sin( s * 0.11 - h * 0.35 + uTime * 1.6 + w1 );
     float veio = pow( 1.0 - abs( w2 ), 10.0 );                          // filamentos de energia
-    float base = exp( -h * 0.55 );                                      // faixa forte junto ao chao
-    float onda = pow( max( 0.0, sin( h * 1.3 - uTime * 3.0 ) ), 8.0 ) * exp( -h * 0.18 );
-    float a = 0.035 + rim * 0.45 + base * 0.7 + veio * ( 0.28 * exp( -h * 0.04 ) ) + onda * 0.22;
-    vec3 col = mix( vec3( 0.08, 0.38, 1.0 ), vec3( 0.55, 0.92, 1.0 ), clamp( base + veio * 0.6 + rim * 0.5, 0.0, 1.0 ) );
+    float onda = pow( max( 0.0, sin( h * 1.3 - uTime * 3.0 ) ), 8.0 ) * exp( -h * 0.08 );
+    // raios: um arco quebrado que pula de lugar algumas vezes por segundo
+    float passo = floor( uTime * 7.0 );
+    float col1 = floor( s / 26.0 );
+    float sorte = fract( sin( col1 * 91.7 + passo * 47.3 ) * 43758.5 );
+    float zig = sin( h * 0.9 + col1 * 5.0 + passo ) * 1.6 + sin( h * 2.7 + passo * 3.0 ) * 0.7;
+    float raio = step( 0.86, sorte ) * smoothstep( 0.55, 0.0, abs( mod( s, 26.0 ) - 13.0 - zig ) ) * ( 1.0 - smoothstep( uH * 0.4, uH * 0.75, h ) );
+    float a = 0.05 + rim * 0.45 + veio * ( 0.34 * exp( -h * 0.04 ) ) + onda * 0.2 + raio * 0.7;
+    vec3 col = mix( vec3( 0.08, 0.38, 1.0 ), vec3( 0.55, 0.92, 1.0 ), clamp( veio * 0.6 + rim * 0.5, 0.0, 1.0 ) );
     col = mix( col, vec3( 0.75, 0.45, 1.0 ), uClose * 0.45 );           // fechando: puxa para o violeta
+    col = mix( col, vec3( 0.92, 0.97, 1.0 ), raio );
+    a *= smoothstep( 0.0, 3.5, vW.y );                                  // some perto do chao: sem linha no terreno
     gl_FragColor = vec4( col, clamp( a, 0.0, 0.85 ) );
   }`;
 const PVERT = `
@@ -39,7 +45,7 @@ const PVERT = `
     vec4 mv = viewMatrix * modelMatrix * vec4( cos( a ) * r, y, sin( a ) * r, 1.0 );
     gl_Position = projectionMatrix * mv;
     gl_PointSize = clamp( uPx * 0.22 / -mv.z, 1.0, 9.0 );
-    vA = ( 1.0 - f ) * smoothstep( 0.0, 0.1, f );
+    vA = ( 1.0 - f ) * smoothstep( 1.5, 4.0, y );
   }`;
 const PFRAG = `
   varying float vA;
@@ -48,31 +54,6 @@ const PFRAG = `
     if ( d > 0.5 ) discard;
     gl_FragColor = vec4( 0.6, 0.85, 1.0, vA * ( 1.0 - d * 2.0 ) );
   }`;
-
-const SEG = 180;
-function ribbon(color, opacity, width) {
-  const pos = new Float32Array((SEG + 1) * 6), idx = [];
-  for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
-  mesh.frustumCulled = false; mesh.renderOrder = 5;
-  let cx = 1e9, cz = 1e9, cr = 1e9;
-  mesh.place = (x, z, r) => {
-    if (Math.abs(x - cx) < 0.25 && Math.abs(z - cz) < 0.25 && Math.abs(r - cr) < 0.25) return;
-    cx = x; cz = z; cr = r;
-    for (let i = 0; i <= SEG; i++) {
-      const a = i / SEG * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-      for (let k = 0; k < 2; k++) {
-        const rr = r + (k ? width : -width) / 2, px = x + c * rr, pz = z + s * rr;
-        pos.set([px, Math.max(-4.8, terrainHeight(px, pz)) + 0.12, pz], (i * 2 + k) * 3);
-      }
-    }
-    g.attributes.position.needsUpdate = true;
-  };
-  return mesh;
-}
 
 export function createZone3D(scene) {
   const group = new THREE.Group(); group.name = 'zona'; group.visible = false; scene.add(group);
@@ -87,8 +68,7 @@ export function createZone3D(scene) {
   const parts = new THREE.Points(pg, new THREE.ShaderMaterial({ vertexShader: PVERT, fragmentShader: PFRAG, uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   parts.frustumCulled = false; parts.renderOrder = 7;
   const body = new THREE.Group(); body.add(dome, parts);
-  const edge = ribbon(0x66ccff, 0.85, 0.7), next = ribbon(0xffffff, 0.7, 0.45);
-  group.add(body, edge, next);
+  group.add(body);
   return {
     /** z = resultado de zoneAt, ou null para esconder */
     update(dt, z, px) {
@@ -100,9 +80,6 @@ export function createZone3D(scene) {
       dome.scale.set(z.r, h, z.r);
       body.position.set(z.x, 0, z.z);
       dome.position.y = -0.5;
-      edge.place(z.x, z.z, z.r);
-      next.visible = !!z.next;
-      if (z.next) next.place(z.next.x, z.next.z, z.next.r);
     },
   };
 }
